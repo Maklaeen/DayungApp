@@ -170,7 +170,7 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
       final payments = await _sb
           .from('payments')
           .select(
-            'user_id, users!payments_user_id_fkey(id, full_name, profile_url, is_deceased)',
+            'user_id, users!payments_user_id_fkey(id, full_name, profile_url)',
           )
           .eq('dayung_unit_id', widget.dayungUnitId)
           .eq('type', 'membership_payment')
@@ -180,7 +180,6 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
       for (final r in List<Map<String, dynamic>>.from(payments)) {
         final u = r['users'] as Map?;
         if (u == null) continue;
-        if (u['is_deceased'] == true) continue;
         final userId = (u['id'] ?? '').toString();
         if (userId.isEmpty) continue;
         final member = {

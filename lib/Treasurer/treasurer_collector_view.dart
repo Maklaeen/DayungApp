@@ -14,6 +14,20 @@ const Color _collectorBorder = Color(0xFFE5E7EB);
 // Models
 // ---------------------------------------------------------------------------
 
+class _LatePaymentDetail {
+  final String deceasedName;
+  final double amount;
+  final String status;
+  final String? dueDate;
+
+  const _LatePaymentDetail({
+    required this.deceasedName,
+    required this.amount,
+    required this.status,
+    required this.dueDate,
+  });
+}
+
 class CollectorSummary {
   final String id;
   final String name;
@@ -31,6 +45,11 @@ class _CollectorMemberRow {
   final double amountPaid;
   final double amountNeeded;
   final double advanceAmount;
+  final int paidDeceasedCount;
+  final int lateCount;
+  final List<_LatePaymentDetail> latePayments;
+  final int unpaidDeceasedCount;
+  final int consecutiveLateCount;
   final String? proofUrl;
   final String dropStatus;
 
@@ -40,6 +59,11 @@ class _CollectorMemberRow {
     required this.amountPaid,
     required this.amountNeeded,
     this.advanceAmount = 0,
+    required this.paidDeceasedCount,
+    required this.lateCount,
+    required this.latePayments,
+    required this.unpaidDeceasedCount,
+    required this.consecutiveLateCount,
     // ignore: unused_element_parameter
     this.proofUrl,
     required this.dropStatus,
@@ -50,6 +74,16 @@ class _CollectorMemberRow {
     if (coveredAmount <= 0) return 'YES';
     if (coveredAmount < amountNeeded) return 'WARNING';
     return 'NO';
+  }
+
+  double get unpaidAmount => (amountNeeded - amountPaid - advanceAmount)
+      .clamp(0, amountNeeded)
+      .toDouble();
+
+  String get paymentStatus {
+    if (consecutiveLateCount == 0) return 'On Time';
+    if (consecutiveLateCount <= 3) return 'Occasionally Late';
+    return 'Frequently Late';
   }
 }
 
@@ -478,7 +512,7 @@ class TreasurerCollectorDetailPage extends StatefulWidget {
 
 class _TreasurerCollectorDetailPageState
     extends State<TreasurerCollectorDetailPage> {
-  int _activeTab = 0; // 0=Cash 1=NotPaid 2=Cashless 3=Totals
+  int _activeTab = 0; // 0=Cash 1=NotPaid 2=Cashless 3=Totals 4=Monitoring
   final Set<int> _recordedTabs = <int>{};
   final _tableScrollController = ScrollController();
   bool _loading = true;
@@ -523,15 +557,21 @@ class _TreasurerCollectorDetailPageState
               .toString(),
       };
 
-      final paymentRows = List<Map<String, dynamic>>.from(
+      final paymentMonitoringRows = List<Map<String, dynamic>>.from(
         await Supabase.instance.client
             .from('payments')
-            .select('user_id, amount, status, type, paid_at, created_at')
+            .select(
+              'id, user_id, userdeceased, deceased_name, amount, status, is_due, due_date, created_at',
+            )
             .eq('dayung_unit_id', widget.collector.dayungUnitId)
             .eq('type', 'deceased_payment')
-            .eq('status', 'paid')
             .inFilter('user_id', memberIds.toList()),
       );
+      final paymentRows = paymentMonitoringRows
+          .where(
+            (row) => (row['status'] ?? '').toString().toLowerCase() == 'paid',
+          )
+          .toList();
 
       final unclaimedDeceasedRows = List<Map<String, dynamic>>.from(
         await Supabase.instance.client
@@ -583,11 +623,64 @@ class _TreasurerCollectorDetailPageState
       final cashTotals = <String, double>{};
       final gcashTotals = <String, double>{};
       final advanceTotals = <String, double>{};
+      final paidDeceasedCounts = <String, int>{};
+      final lateCounts = <String, int>{};
+      final latePaymentsByUser = <String, List<_LatePaymentDetail>>{};
+      final unpaidDeceasedCounts = <String, int>{};
+      final paymentHistoryByUser = <String, List<Map<String, dynamic>>>{};
       for (final row in paymentRows) {
         final userId = (row['user_id'] ?? '').toString();
         cashTotals[userId] =
             (cashTotals[userId] ?? 0) + _toDouble(row['amount']);
       }
+      for (final row in paymentMonitoringRows) {
+        final userId = (row['user_id'] ?? '').toString();
+        final deceasedId = (row['userdeceased'] ?? '').toString().trim();
+        final status = (row['status'] ?? '').toString().toLowerCase();
+        if (deceasedId.isNotEmpty && status == 'paid') {
+          paidDeceasedCounts[userId] = (paidDeceasedCounts[userId] ?? 0) + 1;
+        } else if (deceasedId.isNotEmpty &&
+            const {'pending', 'unpaid', 'late'}.contains(status)) {
+          unpaidDeceasedCounts[userId] =
+              (unpaidDeceasedCounts[userId] ?? 0) + 1;
+        }
+        if (_isDue(row['is_due'])) {
+          lateCounts[userId] = (lateCounts[userId] ?? 0) + 1;
+          latePaymentsByUser
+              .putIfAbsent(userId, () => [])
+              .add(
+                _LatePaymentDetail(
+                  deceasedName: (row['deceased_name'] ?? '').toString().trim(),
+                  amount: _toDouble(row['amount']),
+                  status: (row['status'] ?? 'unknown').toString(),
+                  dueDate: row['due_date']?.toString(),
+                ),
+              );
+        }
+        paymentHistoryByUser.putIfAbsent(userId, () => []).add(row);
+      }
+
+      final consecutiveLateCounts = <String, int>{};
+      for (final entry in paymentHistoryByUser.entries) {
+        entry.value.sort((a, b) {
+          final aDate = DateTime.tryParse((a['created_at'] ?? '').toString());
+          final bDate = DateTime.tryParse((b['created_at'] ?? '').toString());
+          if (aDate == null && bDate != null) return -1;
+          if (aDate != null && bDate == null) return 1;
+          final dateOrder = aDate?.compareTo(bDate!) ?? 0;
+          if (dateOrder != 0) return dateOrder;
+          return (a['id'] ?? '').toString().compareTo(
+            (b['id'] ?? '').toString(),
+          );
+        });
+        var streak = 0;
+        for (final row in entry.value.reversed) {
+          if (!_isDue(row['is_due'])) break;
+          streak++;
+        }
+        consecutiveLateCounts[entry.key] = streak;
+      }
+
       for (final row in gcashRows) {
         final userId = (row['user_id'] ?? row['uploaded_by'] ?? '').toString();
         if ((row['status'] ?? 'paid').toString().toLowerCase() != 'paid') {
@@ -616,6 +709,11 @@ class _TreasurerCollectorDetailPageState
           amountPaid: cash + gcash,
           amountNeeded: amountNeeded,
           advanceAmount: advanceTotals[userId] ?? 0,
+          paidDeceasedCount: paidDeceasedCounts[userId] ?? 0,
+          lateCount: lateCounts[userId] ?? 0,
+          latePayments: List.unmodifiable(latePaymentsByUser[userId] ?? []),
+          unpaidDeceasedCount: unpaidDeceasedCounts[userId] ?? 0,
+          consecutiveLateCount: consecutiveLateCounts[userId] ?? 0,
           dropStatus: '',
         );
       }).toList()..sort((a, b) => a.memberName.compareTo(b.memberName));
@@ -641,6 +739,9 @@ class _TreasurerCollectorDetailPageState
     return double.tryParse(value.toString()) ?? 0;
   }
 
+  static bool _isDue(dynamic value) =>
+      value == true || value.toString().toLowerCase() == 'true';
+
   List<_CollectorMemberRow> get _cashRows =>
       _allRows.where((r) => r.paymentMethod == 'Cash').toList();
   List<_CollectorMemberRow> get _notPaidRows =>
@@ -661,6 +762,7 @@ class _TreasurerCollectorDetailPageState
     'RECORD NI\nCOLLECTOR\n1 SA WALA\nNAKA BAYAD',
     'COLLECTOR\n1 RECORD\nCASHLESS',
     'COLLECTOR\n1 TOTAL\nAMOUNTS\nCOLLECTED',
+    'MEMBER\nPAYMENT\nMONITORING',
   ];
 
   @override
@@ -864,6 +966,8 @@ class _TreasurerCollectorDetailPageState
         const SizedBox(height: 16),
         if (_activeTab == 3)
           _mobileTotalsTab()
+        else if (_activeTab == 4)
+          _mobilePaymentMonitoringTab()
         else
           _mobileRecordTab(
             _activeTab == 0
@@ -1078,6 +1182,54 @@ class _TreasurerCollectorDetailPageState
     );
   }
 
+  Widget _mobilePaymentMonitoringTab() {
+    if (_allRows.isEmpty) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(22),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: _collectorBorder),
+        ),
+        child: const Column(
+          children: [
+            Icon(Icons.inbox_outlined, size: 40, color: Color(0xFF6B7280)),
+            SizedBox(height: 10),
+            Text(
+              'No member payment records',
+              style: TextStyle(
+                color: Color(0xFF111827),
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _collectorBorder),
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(width: 620, child: _paymentMonitoringTable()),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _mobileUploadButton(),
+      ],
+    );
+  }
+
   Widget _mobileTotalsTab() {
     final totals = [
       ('Cash received', _totalCash, const Color(0xFF059669)),
@@ -1274,9 +1426,203 @@ class _TreasurerCollectorDetailPageState
         return _recordTab(_notPaidRows, showProof: false);
       case 2:
         return _recordTab(_cashlessRows, showProof: true);
+      case 4:
+        return _paymentMonitoringTableWithUpload();
       default:
         return _totalsTab();
     }
+  }
+
+  Widget _paymentMonitoringTableWithUpload() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [_paymentMonitoringTable(), _uploadToRecordButton()],
+    );
+  }
+
+  Widget _paymentMonitoringTable() {
+    const headerBackground = Color(0xFFF3F4F6);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          color: headerBackground,
+          child: Row(
+            children: [
+              Expanded(flex: 3, child: _hCell('MEMBER')),
+              Expanded(flex: 2, child: _hCell('PAID')),
+              Expanded(flex: 2, child: _hCell('LATE')),
+              Expanded(flex: 2, child: _hCell('UNPAID')),
+              Expanded(flex: 2, child: _hCell('STATUS')),
+            ],
+          ),
+        ),
+        if (_allRows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              'No member payment records.',
+              style: TextStyle(
+                fontFamily: 'OpenSans',
+                color: dayungSubtextColor(context),
+              ),
+            ),
+          )
+        else
+          ..._allRows.map((row) {
+            final statusColor = row.paymentStatus == 'On Time'
+                ? const Color(0xFF166534)
+                : row.paymentStatus == 'Occasionally Late'
+                ? const Color(0xFF92400E)
+                : const Color(0xFF991B1B);
+            return Container(
+              decoration: const BoxDecoration(
+                border: Border(top: BorderSide(color: Color(0xFFE5E7EB))),
+              ),
+              child: Row(
+                children: [
+                  Expanded(flex: 3, child: _dCell(row.memberName, bold: true)),
+                  Expanded(flex: 2, child: _dCell('${row.paidDeceasedCount}')),
+                  Expanded(
+                    flex: 2,
+                    child: row.lateCount > 0
+                        ? InkWell(
+                            onTap: () => _showLatePayments(row),
+                            child: _dCell(
+                              '${row.lateCount}',
+                              color: const Color(0xFF92400E),
+                              decoration: TextDecoration.underline,
+                            ),
+                          )
+                        : _dCell('${row.lateCount}'),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: _dCell(
+                      '${row.unpaidDeceasedCount}',
+                      color: row.unpaidDeceasedCount > 0
+                          ? const Color(0xFF991B1B)
+                          : null,
+                    ),
+                  ),
+                  Expanded(
+                    flex: 2,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 8,
+                      ),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 34),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          row.paymentStatus,
+                          style: TextStyle(
+                            fontFamily: 'Montserrat',
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: statusColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  void _showLatePayments(_CollectorMemberRow row) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Late payments - ${row.memberName}'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'These contributions are marked as due in the payment records:',
+                ),
+                const SizedBox(height: 12),
+                Table(
+                  border: TableBorder.all(color: _collectorBorder),
+                  defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                  columnWidths: const {
+                    0: FlexColumnWidth(2),
+                    1: FlexColumnWidth(1),
+                    2: FlexColumnWidth(1.1),
+                    3: FlexColumnWidth(1.5),
+                  },
+                  children: [
+                    TableRow(
+                      decoration: const BoxDecoration(color: Color(0xFFF3F4F6)),
+                      children: [
+                        _latePaymentCell('CONTRIBUTION', header: true),
+                        _latePaymentCell('AMOUNT', header: true),
+                        _latePaymentCell('STATUS', header: true),
+                        _latePaymentCell('MARKED DUE', header: true),
+                      ],
+                    ),
+                    ...row.latePayments.map(
+                      (payment) => TableRow(
+                        children: [
+                          _latePaymentCell(
+                            payment.deceasedName.isEmpty
+                                ? 'Unnamed contribution'
+                                : payment.deceasedName,
+                          ),
+                          _latePaymentCell(payment.amount.toStringAsFixed(2)),
+                          _latePaymentCell(payment.status.toUpperCase()),
+                          _latePaymentCell(_formatLateDate(payment.dueDate)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _latePaymentCell(String text, {bool header = false}) {
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: header ? 10 : 11,
+          fontWeight: header ? FontWeight.w800 : FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  String _formatLateDate(String? value) {
+    final date = DateTime.tryParse(value ?? '');
+    if (date == null) return 'Date not recorded';
+    final localDate = date.toLocal();
+    return '${localDate.year}-${localDate.month.toString().padLeft(2, '0')}'
+        '-${localDate.day.toString().padLeft(2, '0')}';
   }
 
   // ---------------------------------------------------------------------------
@@ -1476,7 +1822,12 @@ class _TreasurerCollectorDetailPageState
     );
   }
 
-  Widget _dCell(String text, {bool bold = false, Color? color}) {
+  Widget _dCell(
+    String text, {
+    bool bold = false,
+    Color? color,
+    TextDecoration? decoration,
+  }) {
     return Container(
       constraints: const BoxConstraints(minHeight: 48),
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
@@ -1492,6 +1843,7 @@ class _TreasurerCollectorDetailPageState
           fontSize: 11,
           fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
           color: color ?? dayungTextColor(context),
+          decoration: decoration,
         ),
       ),
     );

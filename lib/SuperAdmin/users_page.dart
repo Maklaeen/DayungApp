@@ -243,7 +243,6 @@ class _SuperAdminUsersPageState extends State<SuperAdminUsersPage> {
                             ],
                             rows: users.map((user) {
                               final isDisabled = user['is_disabled'] == true;
-                              final isDeceased = user['is_deceased'] == true;
                               return DataRow(
                                 cells: [
                                   DataCell(
@@ -262,7 +261,6 @@ class _SuperAdminUsersPageState extends State<SuperAdminUsersPage> {
                                     Text(
                                       [
                                         isDisabled ? 'Disabled' : 'Active',
-                                        if (isDeceased) 'Deceased',
                                       ].join(' · '),
                                     ),
                                   ),
@@ -522,7 +520,6 @@ class _UserCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDisabled = user['is_disabled'] == true;
-    final isDeceased = user['is_deceased'] == true;
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -591,8 +588,6 @@ class _UserCard extends StatelessWidget {
                 label: isDisabled ? 'Disabled' : 'Active',
                 color: isDisabled ? kDanger : kSuccess,
               ),
-              if (isDeceased)
-                const _StatusPill(label: 'Deceased', color: kDanger),
             ],
           ),
           const SizedBox(height: 18),
@@ -785,7 +780,6 @@ class _EditUserDialog extends StatefulWidget {
 class _EditUserDialogState extends State<_EditUserDialog> {
   late final TextEditingController _nameController;
   late final TextEditingController _emailController;
-  bool? _isDeceased;
   bool _saving = false;
 
   @override
@@ -797,7 +791,6 @@ class _EditUserDialogState extends State<_EditUserDialog> {
     _emailController = TextEditingController(
       text: widget.user['email']?.toString() ?? '',
     );
-    _isDeceased = widget.user['is_deceased'] == true;
   }
 
   @override
@@ -829,7 +822,7 @@ class _EditUserDialogState extends State<_EditUserDialog> {
     try {
       await Supabase.instance.client
           .from('users')
-          .update({'full_name': fullName, 'is_deceased': _isDeceased})
+          .update({'full_name': fullName})
           .eq('id', widget.user['id']);
 
       if (!mounted) return;
@@ -899,19 +892,6 @@ class _EditUserDialogState extends State<_EditUserDialog> {
                 ),
               ),
               const SizedBox(height: 12),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                value: _isDeceased ?? false,
-                onChanged: (value) => setState(() => _isDeceased = value),
-                title: const Text(
-                  'Mark as deceased',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                subtitle: const Text(
-                  'Use this only when the user record must reflect death-related status.',
-                ),
-                activeThumbColor: kDanger,
-              ),
               const SizedBox(height: 16),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,

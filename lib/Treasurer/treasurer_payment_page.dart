@@ -593,11 +593,11 @@ class _TreasurerPaymentPageState extends State<TreasurerPaymentPage> {
                 horizontalInside: BorderSide(color: Color(0xFFD7E0EA)),
               ),
               columns: const [
-                DataColumn(label: Text('Name')),
-                DataColumn(label: Text('Amount')),
-                DataColumn(label: Text('Type')),
-                DataColumn(label: Text('Added by')),
-                DataColumn(label: Text('Date')),
+                DataColumn(label: Text('Member Name')),
+                DataColumn(label: Text('Amount Paid')),
+                DataColumn(label: Text('Payment Method')),
+                DataColumn(label: Text('Recorded By')),
+                DataColumn(label: Text('Date Recorded')),
               ],
               rows: _paymentRows.indexed.map((entry) {
                 final (index, row) = entry;

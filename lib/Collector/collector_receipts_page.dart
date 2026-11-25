@@ -225,7 +225,7 @@ class _CollectorReceiptsPageState extends State<CollectorReceiptsPage> {
     dynamic query = _sb
         .from('gcash_qr_codes')
         .select(
-          'id, image_url, uploaded_by, created_at, userdeceased, dayung_unit_id, '
+          'gcashcodesID, image_url, uploaded_by, created_at, userdeceased, dayung_unit_id, '
           'amount, refno',
         );
     if (widget.dayungUnitId != null) {

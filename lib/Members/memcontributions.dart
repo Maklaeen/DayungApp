@@ -79,7 +79,6 @@ class _MembersContributionHistoryState
       }
     } catch (_) {}
     _notifChannel = null;
-    widget.onNavBarVisible?.call(true);
     super.dispose();
   }
 

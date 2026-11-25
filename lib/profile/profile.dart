@@ -126,38 +126,22 @@ class _ProfilePageState extends State<ProfilePage>
       final response = await supabase
           .from('users')
           .select(
-            'dayung_unit_id, full_name, mobile_number, address, sex, email, dob, profile_url, birth_certificate_url, marriage_certificate_url, valid_id, proof_of_residency_url',
+            'full_name, mobile_number, address, sex, email, dob, profile_url, birth_certificate_url, marriage_certificate_url, valid_id, proof_of_residency_url',
           )
           .eq('id', currentUser.id)
           .maybeSingle();
 
       final applications = await supabase
           .from('applications')
-          .select('dayung_unit_id, status, approved_at')
+          .select('dayung_unit_id, status')
           .eq('user_id', currentUser.id)
-          .inFilter('status', ['approved', 'pending'])
-          .order('approved_at', ascending: false);
+          .order('applied_at', ascending: false);
 
       Map<String, dynamic>? dayungUnit;
-      final approvedApplications = List<Map<String, dynamic>>.from(
-        applications,
-      );
-      final savedDayungId = response?['dayung_unit_id'];
-      final savedDayungIdInt = savedDayungId is int
-          ? savedDayungId
-          : int.tryParse('$savedDayungId');
-      final activeApplication = approvedApplications.firstWhere(
-        (application) {
-          final applicationDayungId = application['dayung_unit_id'];
-          final applicationDayungIdInt = applicationDayungId is int
-              ? applicationDayungId
-              : int.tryParse('$applicationDayungId');
-          return applicationDayungIdInt == savedDayungIdInt;
-        },
-        orElse: () => approvedApplications.isNotEmpty
-            ? approvedApplications.first
-            : <String, dynamic>{},
-      );
+      final userApplications = List<Map<String, dynamic>>.from(applications);
+      final activeApplication = userApplications.isNotEmpty
+          ? userApplications.first
+          : <String, dynamic>{};
       final dayungId = activeApplication['dayung_unit_id'] is int
           ? activeApplication['dayung_unit_id'] as int
           : int.tryParse('${activeApplication['dayung_unit_id']}');

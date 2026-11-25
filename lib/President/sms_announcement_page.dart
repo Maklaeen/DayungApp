@@ -5,6 +5,7 @@ import 'package:capstone_app/SuperAdmin/superadmin_support.dart'
     show kSuperAdminBackendBaseUrl;
 import 'package:capstone_app/utils/theme_surface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -19,6 +20,7 @@ class _SmsAnnouncementPageState extends State<SmsAnnouncementPage> {
   final _formKey = GlobalKey<FormState>();
   final _titleController = TextEditingController();
   final _bodyController = TextEditingController();
+  final _phoneController = TextEditingController();
   final _supabase = Supabase.instance.client;
 
   List<Map<String, dynamic>> _units = [];
@@ -37,6 +39,7 @@ class _SmsAnnouncementPageState extends State<SmsAnnouncementPage> {
   void dispose() {
     _titleController.dispose();
     _bodyController.dispose();
+    _phoneController.dispose();
     super.dispose();
   }
 
@@ -103,6 +106,7 @@ class _SmsAnnouncementPageState extends State<SmsAnnouncementPage> {
             },
             body: jsonEncode({
               'dayung_unit_id': _unitId,
+              'recipient_number': '+63${_phoneController.text.trim()}',
               'title': _titleController.text.trim(),
               'body': _bodyController.text.trim(),
             }),
@@ -120,7 +124,8 @@ class _SmsAnnouncementPageState extends State<SmsAnnouncementPage> {
       if (!mounted) return;
       _titleController.clear();
       _bodyController.clear();
-      _showMessage('SMS sent to ${resultMap['sent'] ?? 0} recipients.');
+      _phoneController.clear();
+      _showMessage('SMS queued for ${resultMap['sent'] ?? 0} recipients.');
     } catch (error) {
       if (mounted) {
         _showMessage(error.toString().replaceFirst('Exception: ', ''));
@@ -346,7 +351,7 @@ class _SmsAnnouncementPageState extends State<SmsAnnouncementPage> {
                                             ),
                                             const SizedBox(height: 2),
                                             Text(
-                                              'To approved members and officers with saved mobile numbers.',
+                                              'Enter a Philippine mobile number in +63 format.',
                                               style: Theme.of(context)
                                                   .textTheme
                                                   .bodySmall
@@ -362,6 +367,35 @@ class _SmsAnnouncementPageState extends State<SmsAnnouncementPage> {
                                   ),
                                   const SizedBox(height: 20),
                                   _buildAudienceField(colorScheme),
+                                  const SizedBox(height: 14),
+                                  TextFormField(
+                                    controller: _phoneController,
+                                    enabled: !_sending,
+                                    keyboardType: TextInputType.phone,
+                                    inputFormatters: [
+                                      FilteringTextInputFormatter.digitsOnly,
+                                      LengthLimitingTextInputFormatter(10),
+                                    ],
+                                    decoration: const InputDecoration(
+                                      labelText: 'Recipient mobile number',
+                                      hintText: '9123456789',
+                                      prefixText: '+63 ',
+                                      prefixIcon: Icon(Icons.phone_rounded),
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    validator: (value) {
+                                      final digits = (value ?? '').trim();
+                                      if (digits.isEmpty) {
+                                        return 'Enter a mobile number.';
+                                      }
+                                      if (!RegExp(
+                                        r'^9\d{9}$',
+                                      ).hasMatch(digits)) {
+                                        return 'Enter a valid number after +63 (10 digits, starting with 9).';
+                                      }
+                                      return null;
+                                    },
+                                  ),
                                   const SizedBox(height: 14),
                                   TextFormField(
                                     controller: _titleController,

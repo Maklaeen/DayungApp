@@ -32,6 +32,7 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
   int? _dayungUnitId;
   final ScrollController _scrollController = ScrollController();
   RealtimeChannel? _notifChannel;
+  Timer? _serviceReminderExpiryTimer;
 
   void _afterFrame(VoidCallback fn) {
     WidgetsBinding.instance.addPostFrameCallback((_) => fn());
@@ -47,16 +48,19 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
   bool _loadingActiveMembers = true;
   bool _handlingOverlay = false;
   bool _loadingPending = true;
+  bool _loadingServiceReminders = true;
   bool _loadingAdvancePayment = true;
   bool _loadingRecentDeaths = true;
   bool _isBootstrapping = true;
   bool _loadingApplicationStatus = true;
   bool _hasAppliedBefore = false;
 
-  List<Map<String, dynamic>> _recentCertificates = [];
+  int _recentDeathsCount = 0;
   final List<Map<String, dynamic>> _pendingPaymentsByDeathNotice = [];
 
   List<String> _pendingPaymentMessages = [];
+  List<Map<String, dynamic>> _upcomingServiceReminders = [];
+  String? _serviceRemindersError;
 
   double _pendingPaymentsAmount = 0;
   double _advancePaymentAmount = 0;
@@ -70,6 +74,10 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
   int? _asInt(dynamic v) => v == null ? null : int.tryParse(v.toString());
   int? _lastRoleUnitId;
   int _currentIndex = 0;
+
+  void _logLoadFailure(String operation, Object error, StackTrace stackTrace) {
+    debugPrint('[MEMBER_DASHBOARD] $operation failed: $error\n$stackTrace');
+  }
 
   @override
   void initState() {
@@ -85,10 +93,16 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
   }
 
   Future<void> _bootstrapDashboard() async {
+    debugPrint('[MEMBER_DASHBOARD] Dashboard bootstrap started.');
     try {
       await _reloadDayungFromPrefs();
+    } catch (error, stackTrace) {
+      _logLoadFailure('Dashboard bootstrap', error, stackTrace);
     } finally {
-      if (mounted) setState(() => _isBootstrapping = false);
+      if (mounted) {
+        setState(() => _isBootstrapping = false);
+        debugPrint('[MEMBER_DASHBOARD] Dashboard bootstrap completed.');
+      }
     }
 
     if (!mounted) return;
@@ -98,6 +112,7 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
         _fetchActiveMembers(),
         _fetchRecentDeaths(),
         _fetchPendingPayments(),
+        _fetchUpcomingServiceReminders(),
         _fetchAdvancePayment(),
         _fetchPendingApplication(),
       ]).then<void>((_) {}),
@@ -141,6 +156,7 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
         _fetchActiveMembers(),
         _fetchRecentDeaths(),
         _fetchPendingPayments(),
+        _fetchUpcomingServiceReminders(),
         _fetchAdvancePayment(),
         _fetchPendingApplication(),
       ]);
@@ -216,7 +232,8 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
         _pendingApplicationDayungName = null;
         _pendingApplicationDayungUnitId = null;
       });
-    } catch (_) {
+    } catch (error, stackTrace) {
+      _logLoadFailure('Pending application lookup', error, stackTrace);
       if (!mounted) return;
       setState(() {
         _hasPendingApplication = false;
@@ -274,7 +291,8 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
 
       if (!mounted) return;
       setState(() => _unreadNotifCount = notifCount + annCount);
-    } catch (_) {
+    } catch (error, stackTrace) {
+      _logLoadFailure('Unread notification lookup', error, stackTrace);
       if (!mounted) return;
       setState(() => _unreadNotifCount = 0);
     }
@@ -393,6 +411,7 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
       _fetchActiveMembers(),
       _fetchRecentDeaths(),
       _fetchPendingPayments(),
+      _fetchUpcomingServiceReminders(),
       _fetchAdvancePayment(),
     ]);
   }
@@ -481,7 +500,8 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
       setState(() {
         _fullName = '${_getTitle(sex)} ${full ?? 'Member'}'.trim();
       });
-    } catch (_) {
+    } catch (error, stackTrace) {
+      _logLoadFailure('User profile lookup', error, stackTrace);
       if (!mounted) return;
       setState(() {
         _fullName = 'Member';
@@ -504,15 +524,14 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
       if (id == null) {
         _activeMembersCount = 0;
       } else {
-        final result = await supabase.rpc(
-          'get_active_members_count',
+        final count = await supabase.rpc(
+          'count_active_members_excluding_removed',
           params: {'p_dayung_unit_id': id},
         );
-        _activeMembersCount = (result is int)
-            ? result
-            : int.tryParse('$result') ?? 0;
+        _activeMembersCount = (count as num).toInt();
       }
-    } catch (_) {
+    } catch (error, stackTrace) {
+      _logLoadFailure('Active member count lookup', error, stackTrace);
       _activeMembersCount = 0;
     } finally {
       if (mounted) {
@@ -527,27 +546,17 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
     try {
       final unitId = _asInt(_selectedDayungUnitObj?['id']);
       if (unitId == null) {
-        _recentCertificates = [];
+        _recentDeathsCount = 0;
       } else {
-        final data = await supabase
-            .from('death_notices')
-            .select('id, name, date_of_death, dayung_unit_id')
+        _recentDeathsCount = await supabase
+            .from('claims')
+            .count()
             .eq('dayung_unit_id', unitId)
-            .order('date_of_death', ascending: false)
-            .limit(5);
-        _recentCertificates = (data as List)
-            .map(
-              (e) => {
-                'deceased_name': (e as Map)['name'],
-                'date_of_death': e['date_of_death'],
-                'dayung_unit_id': e['dayung_unit_id'],
-              },
-            )
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
+            .eq('status', 'Approved');
       }
-    } catch (_) {
-      _recentCertificates = [];
+    } catch (error, stackTrace) {
+      _logLoadFailure('Recent death notices lookup', error, stackTrace);
+      _recentDeathsCount = 0;
     } finally {
       if (mounted) {
         setState(() => _loadingRecentDeaths = false);
@@ -609,7 +618,8 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
           if ((row['message'] ?? '').toString().trim().isNotEmpty)
             row['message'].toString(),
       ];
-    } catch (e) {
+    } catch (error, stackTrace) {
+      _logLoadFailure('Pending payments lookup', error, stackTrace);
       _pendingPaymentsAmount = 0;
       _pendingPaymentMessages = [];
     } finally {
@@ -617,6 +627,181 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
         setState(() => _loadingPending = false);
       }
     }
+  }
+
+  Future<void> _fetchUpcomingServiceReminders() async {
+    if (!mounted) return;
+    setState(() => _loadingServiceReminders = true);
+    try {
+      _serviceRemindersError = null;
+      final unitId = _asInt(_selectedDayungUnitObj?['id']);
+      if (unitId == null) {
+        _upcomingServiceReminders = [];
+        _serviceReminderExpiryTimer?.cancel();
+        return;
+      }
+
+      final rows = await supabase
+          .from('service_checklist')
+          .select(
+            'service_name, start_time_service, end_time_service, claim_id',
+          )
+          .eq('dayung_unit_id', unitId)
+          .or('is_removed.is.null,is_removed.eq.false')
+          .gte('end_time_service', DateTime.now().toIso8601String())
+          .order('start_time_service')
+          .limit(3);
+
+      final reminders = List<Map<String, dynamic>>.from(rows)
+        ..removeWhere((service) {
+          final endTime = DateTime.tryParse(
+            service['end_time_service']?.toString() ?? '',
+          )?.toLocal();
+          return endTime == null || !endTime.isAfter(DateTime.now());
+        });
+      final claimIds = reminders
+          .map((service) => service['claim_id'])
+          .where((id) => id != null)
+          .toSet()
+          .toList();
+      final deceasedNamesByClaimId = <String, String>{};
+
+      if (claimIds.isNotEmpty) {
+        final claims = await supabase
+            .from('claims')
+            .select('id, deceased_type, user_id, beneficiary_id')
+            .inFilter('id', claimIds);
+        final claimRows = List<Map<String, dynamic>>.from(claims);
+        final userIds = claimRows
+            .where(
+              (claim) =>
+                  claim['deceased_type'] == 'member' &&
+                  claim['user_id'] != null,
+            )
+            .map((claim) => claim['user_id'])
+            .toSet()
+            .toList();
+        final beneficiaryIds = claimRows
+            .where(
+              (claim) =>
+                  claim['deceased_type'] == 'beneficiary' &&
+                  claim['beneficiary_id'] != null,
+            )
+            .map((claim) => claim['beneficiary_id'])
+            .toSet()
+            .toList();
+        final userNamesById = <String, String>{};
+        final beneficiaryNamesById = <String, String>{};
+
+        if (userIds.isNotEmpty) {
+          final users = await supabase
+              .from('users')
+              .select('id, full_name')
+              .inFilter('id', userIds);
+          for (final user in List<Map<String, dynamic>>.from(users)) {
+            userNamesById[user['id'].toString()] = (user['full_name'] ?? '')
+                .toString();
+          }
+        }
+        if (beneficiaryIds.isNotEmpty) {
+          final beneficiaries = await supabase
+              .from('beneficiaries')
+              .select('id, full_name')
+              .inFilter('id', beneficiaryIds);
+          for (final beneficiary in List<Map<String, dynamic>>.from(
+            beneficiaries,
+          )) {
+            beneficiaryNamesById[beneficiary['id'].toString()] =
+                (beneficiary['full_name'] ?? '').toString();
+          }
+        }
+
+        for (final claim in claimRows) {
+          final name = claim['deceased_type'] == 'beneficiary'
+              ? beneficiaryNamesById[claim['beneficiary_id']?.toString()]
+              : userNamesById[claim['user_id']?.toString()];
+          if (name != null && name.trim().isNotEmpty) {
+            deceasedNamesByClaimId[claim['id'].toString()] = name.trim();
+          }
+        }
+      }
+
+      _upcomingServiceReminders = reminders.map((service) {
+        return {
+          ...service,
+          'deceased_name':
+              deceasedNamesByClaimId[service['claim_id']?.toString()] ??
+              'a member',
+        };
+      }).toList();
+      _scheduleServiceReminderExpiry();
+    } catch (error, stackTrace) {
+      _logLoadFailure('Upcoming service reminders lookup', error, stackTrace);
+      _upcomingServiceReminders = [];
+      _serviceRemindersError = 'Unable to load service reminders.';
+      _serviceReminderExpiryTimer?.cancel();
+    } finally {
+      if (mounted) {
+        setState(() => _loadingServiceReminders = false);
+      }
+    }
+  }
+
+  void _scheduleServiceReminderExpiry() {
+    _serviceReminderExpiryTimer?.cancel();
+    final now = DateTime.now();
+    final endTimes =
+        _upcomingServiceReminders
+            .map(
+              (service) => DateTime.tryParse(
+                service['end_time_service']?.toString() ?? '',
+              )?.toLocal(),
+            )
+            .whereType<DateTime>()
+            .where((endTime) => endTime.isAfter(now))
+            .toList()
+          ..sort();
+    if (endTimes.isEmpty) return;
+
+    _serviceReminderExpiryTimer = Timer(
+      endTimes.first.difference(now) + const Duration(seconds: 1),
+      () {
+        if (!mounted) return;
+        setState(() {
+          _upcomingServiceReminders.removeWhere((service) {
+            final endTime = DateTime.tryParse(
+              service['end_time_service']?.toString() ?? '',
+            )?.toLocal();
+            return endTime == null || !endTime.isAfter(DateTime.now());
+          });
+        });
+        _scheduleServiceReminderExpiry();
+        unawaited(_fetchUpcomingServiceReminders());
+      },
+    );
+  }
+
+  void _openServiceTracking() {
+    final id =
+        context.read<DayungUnitProvider>().currentUnitId ??
+        _asInt(_selectedDayungUnitObj?['id']);
+    if (id == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Select a Dayung first')));
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ServiceTrackerPage(
+          dayungUnitId: id,
+          allowManage: false,
+          allowJoin: true,
+          title: 'Service Tracking',
+        ),
+      ),
+    );
   }
 
   Future<void> _fetchAdvancePayment() async {
@@ -648,7 +833,8 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
         final remaining = amount - deducted;
         return total + (remaining > 0 ? remaining : 0);
       });
-    } catch (_) {
+    } catch (error, stackTrace) {
+      _logLoadFailure('Advance payment lookup', error, stackTrace);
       _advancePaymentAmount = 0;
     } finally {
       if (mounted) {
@@ -659,6 +845,7 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
 
   @override
   void dispose() {
+    _serviceReminderExpiryTimer?.cancel();
     _notifChannel?.unsubscribe();
     for (final ch in _announcementChannels) {
       ch.unsubscribe();
@@ -1080,11 +1267,6 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
 
   // Recent deaths card
   Widget _recentDeathsCard() {
-    final names = _recentCertificates
-        .map((e) => (e['deceased_name'] ?? '').toString())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    final display = names.take(2).toList();
     final theme = Theme.of(context);
 
     return Container(
@@ -1121,37 +1303,15 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
           ),
           const SizedBox(height: 8),
           if (_loadingRecentDeaths)
-            Column(
-              children: [
-                _recentDeathsSkeletonLine(theme, 110),
-                const SizedBox(height: 8),
-                _recentDeathsSkeletonLine(theme, 78),
-              ],
-            )
-          else if (display.isEmpty)
-            Text(
-              'No recent notices',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            )
+            _recentDeathsSkeletonLine(theme, 56)
           else
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: display
-                  .map(
-                    (name) => Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Text(
-                        name,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  )
-                  .toList(),
+            Text(
+              _recentDeathsCount.toString(),
+              textAlign: TextAlign.center,
+              style: theme.textTheme.titleLarge?.copyWith(
+                color: theme.colorScheme.tertiary,
+                fontWeight: FontWeight.w700,
+              ),
             ),
         ],
       ),
@@ -1212,28 +1372,7 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
         icon: Icons.track_changes_rounded,
         title: 'Service Tracking',
         color: Theme.of(context).colorScheme.tertiary,
-        onTap: () {
-          final id =
-              context.read<DayungUnitProvider>().currentUnitId ??
-              _asInt(_selectedDayungUnitObj?['id']);
-          if (id == null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Select a Dayung first')),
-            );
-            return;
-          }
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => ServiceTrackerPage(
-                dayungUnitId: id,
-                allowManage: false,
-                allowJoin: true,
-                title: 'Service Tracking',
-              ),
-            ),
-          );
-        },
+        onTap: _openServiceTracking,
       ),
     ];
 
@@ -1594,8 +1733,109 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
             ],
           ),
         ),
+        const SizedBox(height: 20),
+        Text(
+          'Service reminders',
+          style: theme.textTheme.titleLarge?.copyWith(
+            color: theme.colorScheme.onSurface,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: dayungSectionCardDecoration(context, radius: 16),
+          child: _loadingServiceReminders
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(8),
+                    child: CircularProgressIndicator(),
+                  ),
+                )
+              : _serviceRemindersError != null
+              ? Text(
+                  _serviceRemindersError!,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+                )
+              : _upcomingServiceReminders.isEmpty
+              ? Text(
+                  _asInt(_selectedDayungUnitObj?['id']) == null
+                      ? 'Select a Dayung unit to see service reminders.'
+                      : 'No active service reminders for this Dayung unit.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: _upcomingServiceReminders.map((service) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: InkWell(
+                        onTap: _openServiceTracking,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.event_available_outlined,
+                                color: theme.colorScheme.primary,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'There is a service for ${service['deceased_name']}. Please check.',
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                            color: theme.colorScheme.onSurface,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${(service['service_name'] ?? 'Service').toString()} • ${_formatServiceReminderSchedule(service['start_time_service'])}',
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+        ),
       ],
     );
+  }
+
+  String _formatServiceReminderSchedule(dynamic value) {
+    final date = DateTime.tryParse(value?.toString() ?? '');
+    if (date == null) return 'Schedule to be confirmed';
+
+    final localDate = date.toLocal();
+    final localizations = MaterialLocalizations.of(context);
+    final time = TimeOfDay.fromDateTime(localDate);
+    return '${localizations.formatMediumDate(localDate)} • ${localizations.formatTimeOfDay(time)}';
   }
 
   //               icon: Icons.info_outline_rounded,

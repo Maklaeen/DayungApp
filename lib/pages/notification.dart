@@ -713,6 +713,22 @@ class _NotificationPageState extends State<NotificationPage> {
     final sb = Supabase.instance.client;
     final uid = sb.auth.currentUser?.id;
     final scopedUnitId = unitId ?? _currentUnitId;
+    var loadStage = 'starting notification load';
+
+    void logLoadError(Object error, StackTrace stackTrace) {
+      debugPrint('[Notification] Failed during $loadStage: $error');
+      if (error is PostgrestException) {
+        debugPrint(
+          '[Notification] PostgREST code=${error.code}, '
+          'message=${error.message}, details=${error.details}, '
+          'hint=${error.hint}',
+        );
+      }
+      debugPrintStack(
+        stackTrace: stackTrace,
+        label: '[Notification] Stack trace',
+      );
+    }
 
     if (uid == null) {
       setState(() {
@@ -729,6 +745,7 @@ class _NotificationPageState extends State<NotificationPage> {
       bool isSecretaryForUnit = false;
       bool isTreasurerForUnit = false;
       if (scopedUnitId != null) {
+        loadStage = 'loading dayung_units';
         final unit = await sb
             .from('dayung_units')
             .select('president_id, secretary_id, treasurer_id')
@@ -753,6 +770,7 @@ class _NotificationPageState extends State<NotificationPage> {
           : notificationsQuery.or(
               'dayung_unit_id.eq.$scopedUnitId,dayung_unit_id.is.null,title.eq."$_applicationSubmittedNotificationTitle"',
             );
+      loadStage = 'loading notifications';
       final notifData = List<Map<String, dynamic>>.from(
         await notificationsQuery.order('created_at', ascending: false),
       );
@@ -768,6 +786,7 @@ class _NotificationPageState extends State<NotificationPage> {
       List<Map<String, dynamic>> annData = const [];
       String? announcementLogWarning;
       if (scopedUnitId != null) {
+        loadStage = 'loading approved application';
         final approvedApplication = await sb
             .from('applications')
             .select('approved_at')
@@ -800,6 +819,7 @@ class _NotificationPageState extends State<NotificationPage> {
         }
 
         dynamic ann;
+        loadStage = 'loading announcements';
         try {
           ann = await announcementQuery.order('created_at', ascending: false);
         } on PostgrestException catch (error) {
@@ -812,6 +832,7 @@ class _NotificationPageState extends State<NotificationPage> {
           );
           announcementLogWarning =
               'Announcement categories are not enabled yet. Run docs/supabase-announcement-category.sql in the Supabase SQL Editor to enable them.';
+          loadStage = 'loading legacy announcement fields';
           dynamic legacyAnnouncementQuery = sb
               .from('announcements')
               .select('id, dayung_unit_id, title, body, created_by, created_at')
@@ -848,6 +869,7 @@ class _NotificationPageState extends State<NotificationPage> {
           .toList();
       final posterNames = <String, String>{};
       if (posterIds.isNotEmpty) {
+        loadStage = 'loading announcement poster names';
         try {
           final posters = await sb
               .from('users')
@@ -860,7 +882,8 @@ class _NotificationPageState extends State<NotificationPage> {
               posterNames[id] = name;
             }
           }
-        } catch (error) {
+        } catch (error, stackTrace) {
+          logLoadError(error, stackTrace);
           debugPrint(
             '[Notification] Could not load announcement posters: $error',
           );
@@ -883,6 +906,7 @@ class _NotificationPageState extends State<NotificationPage> {
       final annIds = annData.map((a) => a['id'] as int).toList();
       Set<int> readAnn = {};
       if (annIds.isNotEmpty) {
+        loadStage = 'loading announcement read states';
         final reads = await sb
             .from('announcement_reads')
             .select('announcement_id')
@@ -923,6 +947,7 @@ class _NotificationPageState extends State<NotificationPage> {
           query = query.eq('secretary_id', uid);
         }
 
+        loadStage = 'loading application notifications';
         final raw = await query.order('created_at', ascending: false);
         appNotifs = List<Map<String, dynamic>>.from(raw)
             .map(
@@ -945,16 +970,27 @@ class _NotificationPageState extends State<NotificationPage> {
 
       List<Map<String, dynamic>> treasurerUnitUpdates = [];
       if (scopedUnitId != null && isTreasurerForUnit) {
-        final notices = await sb
-            .from('death_notices')
-            .select(
-              'id, name, created_at, date_of_death, unpaid_count, total_payment_amount, total_paid_amount',
-            )
-            .eq('dayung_unit_id', scopedUnitId)
-            .order('created_at', ascending: false)
-            .limit(12);
+        loadStage = 'loading death notices';
+        List<Map<String, dynamic>> deathNoticeRows = [];
+        try {
+          final notices = await sb
+              .from('death_notices')
+              .select(
+                'id, name, created_at, date_of_death, unpaid_count, total_payment_amount, total_paid_amount',
+              )
+              .eq('dayung_unit_id', scopedUnitId)
+              .order('created_at', ascending: false)
+              .limit(12);
+          deathNoticeRows = List<Map<String, dynamic>>.from(notices);
+        } on PostgrestException catch (error, stackTrace) {
+          if (error.code != '42P01') rethrow;
+          debugPrint(
+            '[Notification] death_notices relation is missing; '
+            'skipping treasurer-specific notifications.',
+          );
+          logLoadError(error, stackTrace);
+        }
 
-        final deathNoticeRows = List<Map<String, dynamic>>.from(notices);
         final recentDeathItems = deathNoticeRows.map<Map<String, dynamic>>((r) {
           final noticeId = r['id'];
           final name = (r['name'] ?? 'Death Notice').toString();
@@ -1031,7 +1067,8 @@ class _NotificationPageState extends State<NotificationPage> {
         _announcementLogWarning = announcementLogWarning;
         _loading = false;
       });
-    } catch (e) {
+    } catch (error, stackTrace) {
+      logLoadError(error, stackTrace);
       if (!mounted) return;
       setState(() {
         _items = [];
@@ -1039,7 +1076,7 @@ class _NotificationPageState extends State<NotificationPage> {
         _loading = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to load notifications: $e')),
+        SnackBar(content: Text('Failed to load notifications: $error')),
       );
     }
   }

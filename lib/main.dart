@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:capstone_app/Auth/pin_lock_page.dart';
 import 'package:capstone_app/Auth/pin_service.dart';
 import 'package:capstone_app/Providers/role_router.dart';
-import 'package:capstone_app/Secretary/dashboard.dart';
+import 'package:capstone_app/Secretary/dashboard.dart';    
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'config/env.dart';
 import 'package:capstone_app/Auth/auth_redirects.dart';

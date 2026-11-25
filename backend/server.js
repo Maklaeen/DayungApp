@@ -3,10 +3,47 @@ const fs = require('fs/promises');
 const path = require('path');
 const { createClient } = require('@supabase/supabase-js');
 const rateLimit = require('express-rate-limit');
-const twilio = require('twilio');
+const {
+  SemaphoreApiError,
+  getSemaphoreConfig,
+  sendSemaphoreSms,
+} = require('./semaphore_sms');
 require('dotenv').config();
 
 const app = express();
+const allowedCorsOrigins = new Set(
+  (process.env.CORS_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+);
+
+app.use((req, res, next) => {
+  const origin = req.get('Origin');
+  if (origin) {
+    let isLocalDevelopmentOrigin = false;
+    try {
+      const parsedOrigin = new URL(origin);
+      isLocalDevelopmentOrigin =
+        parsedOrigin.protocol === 'http:' &&
+        ['localhost', '127.0.0.1'].includes(parsedOrigin.hostname);
+    } catch {
+      isLocalDevelopmentOrigin = false;
+    }
+
+    if (isLocalDevelopmentOrigin || allowedCorsOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+      res.vary('Origin');
+    }
+
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+  }
+  next();
+});
 app.use(express.json({ limit: '16kb' }));
 
 app.get('/health', (_req, res) => {
@@ -25,21 +62,6 @@ const supabase = createClient(
   requireEnv('SUPABASE_URL'),
   requireEnv('SUPABASE_SERVICE_ROLE_KEY')
 );
-
-function getTwilioConfig() {
-  const accountSid = getOptionalEnv('TWILIO_ACCOUNT_SID');
-  const authToken = getOptionalEnv('TWILIO_AUTH_TOKEN');
-  const from = getOptionalEnv('TWILIO_FROM');
-
-  if (!accountSid || !authToken || !from) {
-    return null;
-  }
-
-  return {
-    client: twilio(accountSid, authToken),
-    from,
-  };
-}
 
 const smsAnnouncementLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -332,7 +354,7 @@ async function buildReportsModel() {
   const [authUsers, publicUsersResponse, applicationsResponse, unitsResponse, collectorsResponse, paymentsResponse, notificationsResponse, auditLogsResponse] =
     await Promise.all([
       getAllAuthUsers(),
-      supabase.from('users').select('id, role, is_deceased'),
+      supabase.from('users').select('id, role'),
       supabase.from('applications').select('user_id, dayung_unit_id, status, approved_at'),
       supabase.from('dayung_units').select('id, name, president_id, secretary_id, treasurer_id'),
       supabase.from('dayung_collectors').select('user_id, dayung_unit_id'),
@@ -387,9 +409,8 @@ async function buildReportsModel() {
     generated_at: new Date().toISOString(),
     summary: {
       total_users: publicUsers.length,
-      active_users: publicUsers.filter((user) => !disabledIds.has(user.id) && user.is_deceased !== true).length,
+      active_users: publicUsers.filter((user) => !disabledIds.has(user.id)).length,
       disabled_users: publicUsers.filter((user) => disabledIds.has(user.id)).length,
-      deceased_users: publicUsers.filter((user) => user.is_deceased === true).length,
       superadmins: publicUsers.filter((user) => user.role === 'superadmin').length,
       officers: officerIds.size,
       approved_members: approvedMemberIds.size,
@@ -435,7 +456,7 @@ async function buildReportsModel() {
 async function resolveBroadcastRecipients({ audience, dayungUnitId }) {
   const [authUsers, publicUsersResponse, approvedAppsResponse, unitsResponse, collectorsResponse] = await Promise.all([
     getAllAuthUsers(),
-    supabase.from('users').select('id, full_name, email, role, mobile_number, is_deceased'),
+    supabase.from('users').select('id, full_name, email, role, mobile_number'),
     supabase.from('applications').select('user_id, dayung_unit_id, status').eq('status', 'approved'),
     supabase.from('dayung_units').select('id, president_id, secretary_id, treasurer_id'),
     supabase.from('dayung_collectors').select('user_id, dayung_unit_id'),
@@ -504,7 +525,6 @@ async function resolveBroadcastRecipients({ audience, dayungUnitId }) {
   const recipients = [...recipientIds]
     .map((id) => publicUserById.get(id))
     .filter(Boolean)
-    .filter((user) => user.is_deceased !== true)
     .filter((user) => (audience === 'inactive' ? true : !disabledIds.has(user.id)));
 
   return { recipients, audienceLabel };
@@ -585,7 +605,7 @@ function isAuthUserDisabled(authUser) {
 async function getPublicUserById(userId) {
   const { data, error } = await supabase
     .from('users')
-    .select('id, full_name, email, role, is_deceased, created_at')
+    .select('id, full_name, email, role, created_at')
     .eq('id', userId)
     .maybeSingle();
 
@@ -787,7 +807,6 @@ app.post(
         full_name: fullName,
         email,
         role: requestedRole,
-        is_deceased: false,
       });
 
       if (insertUserError) {
@@ -808,7 +827,6 @@ app.post(
           full_name: fullName,
           email,
           role: requestedRole,
-          is_deceased: false,
         },
         requires_password_change: systemState.force_password_change_on_create === true,
       });
@@ -837,7 +855,7 @@ app.get(
       const authUsers = await getAllAuthUsers();
       const { data: publicUsers, error: publicUsersError } = await supabase
         .from('users')
-        .select('id, full_name, email, role, is_deceased, created_at')
+        .select('id, full_name, email, role, created_at')
         .order('full_name', { ascending: true });
 
       if (publicUsersError) {
@@ -1263,7 +1281,7 @@ app.get(
       const settings = await readSystemState();
       return res.json({
         settings,
-        twilio_configured: !!getTwilioConfig(),
+        semaphore_configured: !!getSemaphoreConfig(),
       });
     } catch (error) {
       console.error('Failed to load settings', error);
@@ -1304,7 +1322,7 @@ app.post(
       return res.json({
         success: true,
         settings: nextState,
-        twilio_configured: !!getTwilioConfig(),
+        semaphore_configured: !!getSemaphoreConfig(),
       });
     } catch (error) {
       console.error('Failed to update settings', error);
@@ -1453,25 +1471,17 @@ app.post(
 
       let smsSent = 0;
       if (sendSms) {
-        const twilioConfig = getTwilioConfig();
-        if (!twilioConfig) {
+        const semaphoreConfig = getSemaphoreConfig();
+        if (!semaphoreConfig) {
           return res.status(503).json({ error: 'SMS service is not configured on the server' });
         }
 
         const smsMessage = `[Dayung] ${title}\n${body}`;
-        for (const recipient of recipients) {
-          if (!recipient.mobile_number) continue;
-          try {
-            await twilioConfig.client.messages.create({
-              body: smsMessage,
-              from: twilioConfig.from,
-              to: recipient.mobile_number,
-            });
-            smsSent += 1;
-          } catch (smsError) {
-            console.error('SMS send failed for one broadcast recipient', smsError);
-          }
-        }
+        smsSent = await sendSemaphoreSms({
+          config: semaphoreConfig,
+          numbers: recipients.map((recipient) => recipient.mobile_number),
+          message: smsMessage,
+        });
       }
 
       await insertAuditLog(req.user.id, 'BROADCAST_SENT', {
@@ -1502,8 +1512,8 @@ app.post(
   requirePresidentOfUnit,
   async (req, res) => {
     try {
-      const twilioConfig = getTwilioConfig();
-      if (!twilioConfig) {
+      const semaphoreConfig = getSemaphoreConfig();
+      if (!semaphoreConfig) {
         return res.status(503).json({
           error: 'SMS service is not configured on the server',
         });
@@ -1511,6 +1521,9 @@ app.post(
 
       const title = sanitizeText(req.body.title, { maxLength: 120 });
       const body = sanitizeMultilineText(req.body.body, { maxLength: 800 });
+      const recipientNumber = typeof req.body.recipient_number === 'string'
+        ? req.body.recipient_number.trim()
+        : '';
       const dayung_unit_id = req.dayungUnitId;
 
       if (
@@ -1520,82 +1533,39 @@ app.post(
         return res.status(400).json({ error: 'Invalid title or body' });
       }
 
+      let normalizedRecipient = recipientNumber.replace(/[\s()-]/g, '');
+      if (normalizedRecipient.startsWith('+63')) {
+        normalizedRecipient = `63${normalizedRecipient.slice(3)}`;
+      } else if (normalizedRecipient.startsWith('09')) {
+        normalizedRecipient = `63${normalizedRecipient.slice(1)}`;
+      } else if (!normalizedRecipient.startsWith('63')) {
+        normalizedRecipient = `63${normalizedRecipient}`;
+      }
+
+      if (!/^639\d{9}$/.test(normalizedRecipient)) {
+        return res.status(400).json({
+          error: 'Enter a valid Philippine mobile number in +63 format',
+        });
+      }
+
       const settings = await readSystemState();
       if (settings.allow_sms_broadcast !== true) {
         return res.status(403).json({ error: 'SMS announcements are disabled in system settings' });
       }
 
-      const { data: unit, error: unitError } = await supabase
-        .from('dayung_units')
-        .select('president_id, secretary_id, treasurer_id, collector_id')
-        .eq('id', dayung_unit_id)
-        .maybeSingle();
-
-      if (unitError) {
-        console.error('Failed to load unit', unitError);
-        return res.status(500).json({ error: 'Failed to load unit' });
-      }
-
-      if (!unit) {
-        return res.status(404).json({ error: 'Unit not found' });
-      }
-
-      const officialIds = [
-        unit.president_id,
-        unit.secretary_id,
-        unit.treasurer_id,
-        unit.collector_id,
-      ].filter(Boolean);
-
-      const { data: members, error: membersError } = await supabase
-        .from('applications')
-        .select('user_id')
-        .eq('dayung_unit_id', dayung_unit_id)
-        .eq('status', 'approved');
-
-      if (membersError) {
-        console.error('Failed to load members', membersError);
-        return res.status(500).json({ error: 'Failed to load members' });
-      }
-
-      const memberIds = members.map((m) => m.user_id);
-      const allUserIds = Array.from(new Set([...officialIds, ...memberIds]));
-
-      if (allUserIds.length === 0) {
-        return res.json({ success: true, sent: 0 });
-      }
-
-      const { data: users, error: usersError } = await supabase
-        .from('users')
-        .select('mobile_number')
-        .in('id', allUserIds);
-
-      if (usersError) {
-        console.error('Failed to load recipients', usersError);
-        return res.status(500).json({ error: 'Failed to load recipients' });
-      }
-
       const message = `[Dayung] ${title}\n${body}`;
-      let sent = 0;
-
-      for (const user of users) {
-        if (!user.mobile_number) continue;
-
-        try {
-          await twilioConfig.client.messages.create({
-            body: message,
-            from: twilioConfig.from,
-            to: user.mobile_number,
-          });
-          sent++;
-        } catch (err) {
-          console.error('SMS send failed for one recipient', err);
-        }
-      }
+      const sent = await sendSemaphoreSms({
+        config: semaphoreConfig,
+        numbers: [normalizedRecipient],
+        message,
+      });
 
       return res.json({ success: true, sent });
     } catch (err) {
       console.error('Unhandled error in /send-announcement-sms', err);
+      if (err instanceof SemaphoreApiError) {
+        return res.status(502).json({ error: err.message });
+      }
       return res.status(500).json({ error: 'Internal server error' });
     }
   }

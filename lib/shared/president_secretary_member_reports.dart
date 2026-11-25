@@ -3,15 +3,11 @@ import 'package:flutter/material.dart';
 class PresidentSecretaryMemberReports extends StatelessWidget {
   final int addedMembers;
   final int removedMembers;
-  final int deceasedMembers;
-  final int deceasedBeneficiaries;
 
   const PresidentSecretaryMemberReports({
     super.key,
     required this.addedMembers,
     required this.removedMembers,
-    required this.deceasedMembers,
-    required this.deceasedBeneficiaries,
   });
 
   @override
@@ -52,7 +48,7 @@ class PresidentSecretaryMemberReports extends StatelessWidget {
           const SizedBox(height: 16),
           LayoutBuilder(
             builder: (context, constraints) {
-              final columns = constraints.maxWidth >= 760 ? 4 : 2;
+              final columns = constraints.maxWidth >= 760 ? 2 : 1;
               final width =
                   (constraints.maxWidth - (columns - 1) * 12) / columns;
               return Wrap(
@@ -73,24 +69,6 @@ class PresidentSecretaryMemberReports extends StatelessWidget {
                     value: removedMembers,
                     icon: Icons.person_remove_alt_1_rounded,
                     color: const Color(0xFFDC2626),
-                    labelColor: colors.onSurfaceVariant,
-                  ),
-                  _metric(
-                    width: width,
-                    label: 'Members deceased',
-                    value: deceasedMembers,
-                    icon: Icons.person_off_rounded,
-                    color: const Color(0xFF7C3AED),
-                    labelColor: colors.onSurfaceVariant,
-                  ),
-                  _metric(
-                    width: width,
-                    label: 'Beneficiaries deceased',
-                    value: deceasedBeneficiaries,
-                    icon: Icons.family_restroom_rounded,
-                    color: theme.brightness == Brightness.dark
-                        ? const Color(0xFFFFB74D)
-                        : const Color(0xFFD97706),
                     labelColor: colors.onSurfaceVariant,
                   ),
                 ],

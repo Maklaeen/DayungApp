@@ -136,7 +136,7 @@ class _PresidentMembersPageState extends State<PresidentMembersPage>
           ...r,
           'member_name': memberName,
           'profile_url': (u?['profile_url'] ?? '').toString().trim(),
-          'is_deceased': deathInfo.containsKey(userId),
+          'has_death_notice': deathInfo.containsKey(userId),
           'date_of_death': deathInfo[userId]?['date_of_death'],
         };
         if (!byKey.containsKey(key)) {
@@ -183,18 +183,18 @@ class _PresidentMembersPageState extends State<PresidentMembersPage>
 
   List<Map<String, dynamic>> get _approved => _rows.where((r) {
     final status = (r['status'] ?? '').toString();
-    final deceased = r['is_deceased'] == true;
+    final deceased = r['has_death_notice'] == true;
     return status == 'approved' && !deceased;
   }).toList();
 
   List<Map<String, dynamic>> get _pending => _rows.where((r) {
     final status = (r['status'] ?? '').toString();
-    final deceased = r['is_deceased'] == true;
+    final deceased = r['has_death_notice'] == true;
     return status == 'pending' && !deceased;
   }).toList();
 
   List<Map<String, dynamic>> get _deceased => _rows.where((r) {
-    return r['is_deceased'] == true;
+    return r['has_death_notice'] == true;
   }).toList();
 
   @override

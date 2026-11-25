@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'package:capstone_app/Treasurer/membership_page.dart';
 import 'package:capstone_app/ui/loading/page_skeleton.dart';
 import 'package:flutter/material.dart';
 import 'package:capstone_app/widgets/record_data_table.dart';
@@ -74,6 +75,11 @@ class _ManageFundPageState extends State<ManageFundPage> {
   double _totalGoal = 0.0;
   int _approvedMemberCount = 0;
 
+  int _membershipPaidMembers = 0;
+  int _membershipPendingMembers = 0;
+  double _membershipPaidAmount = 0.0;
+  double _membershipPendingAmount = 0.0;
+
   // Deceased Payment Tracking - Per Deceased Person
   double _deceasedPaymentPaid = 0.0;
   double _deceasedPaymentTotal = 0.0;
@@ -109,23 +115,15 @@ class _ManageFundPageState extends State<ManageFundPage> {
           .eq('dayung_unit_id', widget.dayungUnitId)
           .eq('status', 'approved')
           .timeout(_queryTimeout);
-      final noticeResFuture = sb
-          .from('death_notices')
-          .select('id, name, date_of_death, deceased_type, user_id')
-          .eq('dayung_unit_id', widget.dayungUnitId)
-          .order('date_of_death', ascending: false)
-          .timeout(_queryTimeout);
       final paymentResFuture = sb
           .from('payments')
-          .select('amount, status, paid_at, user_id, collected_by, is_claimed')
+          .select(
+            'amount, status, paid_at, user_id, collected_by, is_claimed, type',
+          )
           .eq('dayung_unit_id', widget.dayungUnitId)
           .timeout(_queryTimeout);
 
-      final results = await Future.wait([
-        approvedResFuture,
-        noticeResFuture,
-        paymentResFuture,
-      ]);
+      final results = await Future.wait([approvedResFuture, paymentResFuture]);
 
       final approvedRes = results[0];
       final approvedUserIds = {
@@ -133,8 +131,7 @@ class _ManageFundPageState extends State<ManageFundPage> {
           (row['user_id'] ?? '').toString(),
       }..remove('');
 
-      final noticeRes = results[1];
-      final paymentRes = results[2];
+      final paymentRes = results[1];
 
       final rows = List<Map<String, dynamic>>.from(paymentRes);
       final currentUserId = sb.auth.currentUser?.id;
@@ -150,121 +147,66 @@ class _ManageFundPageState extends State<ManageFundPage> {
         }
       }
 
-      final noticeLookup = <int, Map<String, dynamic>>{};
-      for (final row in List<Map<String, dynamic>>.from(noticeRes)) {
-        final id = int.tryParse('${row['id']}');
-        if (id != null) {
-          noticeLookup[id] = row;
-        }
-      }
+      final list = <Map<String, dynamic>>[];
 
-      final byNotice = <int, Map<String, dynamic>>{};
-      for (final entry in noticeLookup.entries) {
-        final notice = entry.value;
-        final excludedUserId = (notice['user_id'] ?? '').toString();
-        final expectedMembers = approvedUserIds
-            .where((userId) => userId != excludedUserId)
-            .length;
+      final membershipPayments = rows
+          .where((row) => row['type'] == 'membership_payment')
+          .toList();
+      final paidMembershipUserIds = <String>{};
+      final unpaidMembershipUserIds = <String>{};
+      _membershipPaidAmount = 0.0;
+      _membershipPendingAmount = 0.0;
+      for (final payment in membershipPayments) {
+        final status = (payment['status'] ?? '').toString().toLowerCase();
+        final amount = _asDouble(payment['amount']);
+        final userId = (payment['user_id'] ?? '').toString().trim();
 
-        byNotice[entry.key] = {
-          'id': entry.key,
-          'name': (notice['name'] ?? 'Death Notice').toString(),
-          'paid': 0.0,
-          'goal': 0.0,
-          'deadline': (notice['date_of_death'] ?? '').toString(),
-          'status': '',
-          'progress': 0.0,
-          'type': (notice['deceased_type'] ?? 'member').toString(),
-          'expectedMembers': expectedMembers,
-          'recordedMembers': 0,
-          'missingMembers': expectedMembers,
-          'excludedUserId': excludedUserId,
-          'rowUserIds': <String>{},
-        };
-      }
-
-      for (final r in rows) {
-        final dnId = int.tryParse('${r[''] ?? ''}');
-        if (dnId == null) continue;
-
-        final notice = noticeLookup[dnId];
-        final name = (notice?['name'] ?? 'Death Notice').toString();
-        final dateStr = (notice?['date_of_death'] ?? '').toString();
-        final dtype = (notice?['deceased_type'] ?? '').toString().isEmpty
-            ? 'member'
-            : (notice?['deceased_type']).toString().toLowerCase().trim();
-        final amt = _asDouble(r['amount']);
-        final status = (r['status'] ?? '').toString().toLowerCase();
-        final rowUserId = (r['user_id'] ?? '').toString();
-
-        final bucket = byNotice.putIfAbsent(dnId, () {
-          final excludedUserId = (notice?['user_id'] ?? '').toString();
-          final expectedMembers = approvedUserIds
-              .where((userId) => userId != excludedUserId)
-              .length;
-          return {
-            'id': dnId,
-            'name': name,
-            'paid': 0.0,
-            'goal': 0.0,
-            'deadline': dateStr,
-            'status': '',
-            'progress': 0.0,
-            'type': dtype,
-            'expectedMembers': expectedMembers,
-            'recordedMembers': 0,
-            'missingMembers': expectedMembers,
-            'excludedUserId': excludedUserId,
-            'rowUserIds': <String>{},
-          };
-        });
-
-        final rowUserIds = bucket['rowUserIds'] as Set<String>;
-        if (rowUserId.isNotEmpty && approvedUserIds.contains(rowUserId)) {
-          rowUserIds.add(rowUserId);
-        }
-
-        bucket['goal'] = (bucket['goal'] as double) + amt;
         if (status == 'paid') {
-          bucket['paid'] = (bucket['paid'] as double) + amt;
+          _membershipPaidAmount += amount;
+          if (userId.isNotEmpty && userId != 'null') {
+            paidMembershipUserIds.add(userId);
+          }
+        } else if (status == 'unpaid') {
+          _membershipPendingAmount += amount;
+          if (userId.isNotEmpty && userId != 'null') {
+            unpaidMembershipUserIds.add(userId);
+          }
         }
-
-        // Keep latest label fields
-        bucket['name'] = name;
-        bucket['deadline'] = dateStr;
-        bucket['type'] = dtype;
       }
+      unpaidMembershipUserIds.removeAll(paidMembershipUserIds);
+      _membershipPaidMembers = paidMembershipUserIds.length;
+      _membershipPendingMembers = unpaidMembershipUserIds.length;
 
-      final list = byNotice.values.toList();
-
-      for (final f in list) {
-        final expectedMembers = (f['expectedMembers'] as int?) ?? 0;
-        final rowUserIds = (f['rowUserIds'] as Set<String>? ?? <String>{});
-        final recordedMembers = rowUserIds.length;
-        final missingMembers = max(0, expectedMembers - recordedMembers);
-        final paid = (f['paid'] as double);
-        final storedGoal = (f['goal'] as double);
-        final goal = max(storedGoal, expectedMembers.toDouble());
-        final p = goal <= 0 ? 0.0 : (paid / goal).clamp(0.0, 1.0);
-        f['goal'] = goal;
-        f['progress'] = p;
-        f['recordedMembers'] = recordedMembers;
-        f['missingMembers'] = missingMembers;
-        f['status'] = (paid >= goal && goal > 0)
-            ? 'Completed'
-            : 'Still Collecting...';
-        f.remove('rowUserIds');
+      if (membershipPayments.isNotEmpty) {
+        var membershipGoal = 0.0;
+        var membershipPaid = 0.0;
+        var paidPaymentCount = 0;
+        for (final payment in membershipPayments) {
+          final amount = _asDouble(payment['amount']);
+          membershipGoal += amount;
+          if ((payment['status'] ?? '').toString().toLowerCase() == 'paid') {
+            membershipPaid += amount;
+            paidPaymentCount++;
+          }
+        }
+        list.add({
+          'id': 0,
+          'name': 'Membership Payment',
+          'paid': membershipPaid,
+          'goal': membershipGoal,
+          'deadline': '',
+          'status': membershipGoal > 0 && membershipPaid >= membershipGoal
+              ? 'Completed'
+              : 'Still Collecting...',
+          'progress': membershipGoal <= 0
+              ? 0.0
+              : (membershipPaid / membershipGoal).clamp(0.0, 1.0),
+          'type': 'membership',
+          'expectedMembers': membershipPayments.length,
+          'recordedMembers': paidPaymentCount,
+          'missingMembers': membershipPayments.length - paidPaymentCount,
+        });
       }
-
-      // Default sort: latest date first
-      list.sort((a, b) {
-        final ad = DateTime.tryParse((a['deadline'] ?? '').toString());
-        final bd = DateTime.tryParse((b['deadline'] ?? '').toString());
-        if (ad == null && bd == null) return 0;
-        if (ad == null) return 1;
-        if (bd == null) return -1;
-        return bd.compareTo(ad);
-      });
 
       // --- DECEASED PAYMENT TRACKING (Per Deceased Person) ---
       final claimsRes = await sb
@@ -436,6 +378,15 @@ class _ManageFundPageState extends State<ManageFundPage> {
 
   Future<void> _onRefresh() => _load();
 
+  Future<void> _openMembershipPayments() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MembershipPage(dayungUnitId: widget.dayungUnitId),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
   void _resetFilters() {
     setState(() {
       _search = '';
@@ -471,11 +422,15 @@ class _ManageFundPageState extends State<ManageFundPage> {
         (f['type'] ?? 'member').toString().toLowerCase().contains('member');
     bool isBeneficiary(Map f) =>
         (f['type'] ?? '').toString().toLowerCase().contains('benefic');
+    bool isMembership(Map f) =>
+        (f['type'] ?? '').toString().toLowerCase() == 'membership';
 
     if (_typeFilter == 'members') {
       list = list.where(isMember).toList();
     } else if (_typeFilter == 'beneficiaries') {
       list = list.where(isBeneficiary).toList();
+    } else if (_typeFilter == 'membership') {
+      list = list.where(isMembership).toList();
     }
 
     // Sort
@@ -550,11 +505,23 @@ class _ManageFundPageState extends State<ManageFundPage> {
                                       : 1050,
                                   dataRowMinHeight: 72,
                                   dataRowMaxHeight: 130,
-                                  columns: const [
-                                    DataColumn(label: Text('Death notice')),
+                                  columns: [
+                                    DataColumn(
+                                      label: Text(
+                                        _typeFilter == 'membership'
+                                            ? 'Payment type'
+                                            : 'Death notice',
+                                      ),
+                                    ),
                                     DataColumn(label: Text('Collected / goal')),
                                     DataColumn(label: Text('Progress')),
-                                    DataColumn(label: Text('Members')),
+                                    DataColumn(
+                                      label: Text(
+                                        _typeFilter == 'membership'
+                                            ? 'Payments'
+                                            : 'Members',
+                                      ),
+                                    ),
                                     DataColumn(label: Text('Deadline')),
                                     DataColumn(label: Text('Actions')),
                                   ],
@@ -587,6 +554,7 @@ class _ManageFundPageState extends State<ManageFundPage> {
   }
 
   Widget _fundMobileRow(Map<String, dynamic> fund) {
+    final isMembership = fund['type'] == 'membership';
     final paid = (fund['paid'] as double?) ?? 0.0;
     final goal = (fund['goal'] as double?) ?? 0.0;
     final progress = ((fund['progress'] as double?) ?? 0.0).clamp(0.0, 1.0);
@@ -649,37 +617,53 @@ class _ManageFundPageState extends State<ManageFundPage> {
           ),
           const SizedBox(height: 8),
           _fundMobileDetail(
-            'Members',
+            isMembership ? 'Payments' : 'Members',
             '$recordedMembers / $expectedMembers'
-                '${missingMembers > 0 ? ' ($missingMembers missing)' : ''}',
+            '${missingMembers > 0
+                ? isMembership
+                      ? ' ($missingMembers pending)'
+                      : ' ($missingMembers missing)'
+                : ''}',
           ),
-          const SizedBox(height: 6),
-          _fundMobileDetail('Deadline', deadline.isEmpty ? '—' : deadline),
+          if (!isMembership) ...[
+            const SizedBox(height: 6),
+            _fundMobileDetail('Deadline', deadline.isEmpty ? '—' : deadline),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
-              OutlinedButton.icon(
-                onPressed: noticeId <= 0
-                    ? null
-                    : () => _showPaymentStatusSheet(
-                        noticeId,
-                        widget.dayungUnitId,
-                      ),
-                icon: const Icon(Icons.people_alt_rounded),
-                label: const Text('Members'),
-              ),
-              ElevatedButton.icon(
-                onPressed: noticeId <= 0 || completed
-                    ? null
-                    : () => _triggerPaymentCollection(
-                        noticeId,
-                        widget.dayungUnitId,
-                      ),
-                icon: const Icon(Icons.campaign_rounded),
-                label: Text(missingMembers > 0 ? 'Create Missing' : 'Collect'),
-              ),
+              if (isMembership)
+                OutlinedButton.icon(
+                  onPressed: _openMembershipPayments,
+                  icon: const Icon(Icons.card_membership_rounded),
+                  label: const Text('View Payments'),
+                )
+              else ...[
+                OutlinedButton.icon(
+                  onPressed: noticeId <= 0
+                      ? null
+                      : () => _showPaymentStatusSheet(
+                          noticeId,
+                          widget.dayungUnitId,
+                        ),
+                  icon: const Icon(Icons.people_alt_rounded),
+                  label: const Text('Members'),
+                ),
+                ElevatedButton.icon(
+                  onPressed: noticeId <= 0 || completed
+                      ? null
+                      : () => _triggerPaymentCollection(
+                          noticeId,
+                          widget.dayungUnitId,
+                        ),
+                  icon: const Icon(Icons.campaign_rounded),
+                  label: Text(
+                    missingMembers > 0 ? 'Create Missing' : 'Collect',
+                  ),
+                ),
+              ],
             ],
           ),
         ],
@@ -722,6 +706,7 @@ class _ManageFundPageState extends State<ManageFundPage> {
   }
 
   DataRow _fundDataRow(Map<String, dynamic> fund) {
+    final isMembership = fund['type'] == 'membership';
     final paid = (fund['paid'] as double?) ?? 0.0;
     final goal = (fund['goal'] as double?) ?? 0.0;
     final progress = ((fund['progress'] as double?) ?? 0.0).clamp(0.0, 1.0);
@@ -754,37 +739,49 @@ class _ManageFundPageState extends State<ManageFundPage> {
         DataCell(
           Text(
             '$recordedMembers / $expectedMembers'
-            '${missingMembers > 0 ? ' ($missingMembers missing)' : ''}',
+            '${missingMembers > 0
+                ? isMembership
+                      ? ' ($missingMembers pending)'
+                      : ' ($missingMembers missing)'
+                : ''}',
           ),
         ),
         DataCell(Text(deadline.isEmpty ? '—' : deadline)),
         DataCell(
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: noticeId <= 0
-                    ? null
-                    : () => _showPaymentStatusSheet(
-                        noticeId,
-                        widget.dayungUnitId,
+          isMembership
+              ? OutlinedButton.icon(
+                  onPressed: _openMembershipPayments,
+                  icon: const Icon(Icons.card_membership_rounded),
+                  label: const Text('View Payments'),
+                )
+              : Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: noticeId <= 0
+                          ? null
+                          : () => _showPaymentStatusSheet(
+                              noticeId,
+                              widget.dayungUnitId,
+                            ),
+                      icon: const Icon(Icons.people_alt_rounded),
+                      label: const Text('Members'),
+                    ),
+                    ElevatedButton.icon(
+                      onPressed: noticeId <= 0 || completed
+                          ? null
+                          : () => _triggerPaymentCollection(
+                              noticeId,
+                              widget.dayungUnitId,
+                            ),
+                      icon: const Icon(Icons.campaign_rounded),
+                      label: Text(
+                        missingMembers > 0 ? 'Create Missing' : 'Collect',
                       ),
-                icon: const Icon(Icons.people_alt_rounded),
-                label: const Text('Members'),
-              ),
-              ElevatedButton.icon(
-                onPressed: noticeId <= 0 || completed
-                    ? null
-                    : () => _triggerPaymentCollection(
-                        noticeId,
-                        widget.dayungUnitId,
-                      ),
-                icon: const Icon(Icons.campaign_rounded),
-                label: Text(missingMembers > 0 ? 'Create Missing' : 'Collect'),
-              ),
-            ],
-          ),
+                    ),
+                  ],
+                ),
         ),
       ],
     );
@@ -914,7 +911,8 @@ class _ManageFundPageState extends State<ManageFundPage> {
   }
 
   Widget _buildEmptyState() {
-    final hasDeceasedPayments = _deceasedPayments.isNotEmpty;
+    final hasDeceasedPayments =
+        _deceasedPayments.isNotEmpty && _typeFilter != 'membership';
 
     return Column(
       children: [
@@ -1292,6 +1290,70 @@ class _ManageFundPageState extends State<ManageFundPage> {
               ),
             ],
           ),
+          if (_typeFilter == 'membership') ...[
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final compact = constraints.maxWidth < 520;
+                final cards = [
+                  _kpi(
+                    'Total Members',
+                    '$_membershipPaidMembers',
+                    color: Colors.teal,
+                  ),
+                  _kpi(
+                    'Total Paid',
+                    _currency(_membershipPaidAmount),
+                    color: const Color(0xFF10B981),
+                  ),
+                  _kpi(
+                    'Pending Memberships',
+                    '$_membershipPendingMembers',
+                    color: Colors.orange,
+                  ),
+                  _kpi(
+                    'Pending Amount',
+                    _currency(_membershipPendingAmount),
+                    color: const Color(0xFFDC2626),
+                  ),
+                ];
+
+                if (compact) {
+                  return Column(
+                    children: [
+                      Row(
+                        children: [
+                          cards[0],
+                          const SizedBox(width: 12),
+                          cards[1],
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          cards[2],
+                          const SizedBox(width: 12),
+                          cards[3],
+                        ],
+                      ),
+                    ],
+                  );
+                }
+
+                return Row(
+                  children: [
+                    cards[0],
+                    const SizedBox(width: 12),
+                    cards[1],
+                    const SizedBox(width: 12),
+                    cards[2],
+                    const SizedBox(width: 12),
+                    cards[3],
+                  ],
+                );
+              },
+            ),
+          ],
           if (!widget.hideTreasurerMetrics) ...[
             const SizedBox(height: 14),
             LayoutBuilder(
@@ -1421,6 +1483,7 @@ class _ManageFundPageState extends State<ManageFundPage> {
             children: [
               _segChipType('Members', 'members'),
               _segChipType('Beneficiaries', 'beneficiaries'),
+              _segChipType('Membership Payment', 'membership'),
             ],
           ),
         ],
@@ -1820,23 +1883,7 @@ class _ManageFundPageState extends State<ManageFundPage> {
   ) async {
     final messenger = ScaffoldMessenger.of(context);
     final createdAt = DateTime.now().toUtc().toIso8601String();
-
-    // Fetch notice meta (always contains the member/parent user_id snapshot)
-    Map<String, dynamic>? dn;
-    try {
-      final res = await sb
-          .from('death_notices')
-          .select('id,deceased_type,user_id,beneficiary_id')
-          .eq('id', deathNoticeId)
-          .single()
-          .timeout(_queryTimeout);
-      dn = Map<String, dynamic>.from(res);
-    } catch (_) {}
-
-    // Exclude this user from billing (self for member, parent for beneficiary)
-    final String? excludedUserId = (dn?['user_id'] ?? '').toString().isNotEmpty
-        ? (dn!['user_id']).toString()
-        : null;
+    final String? excludedUserId = null;
 
     // Cleanup: remove any existing payment row for the excluded user (if any)
     if (excludedUserId != null && excludedUserId.isNotEmpty) {
@@ -1930,13 +1977,7 @@ class _ManageFundPageState extends State<ManageFundPage> {
     int dayungUnitId,
   ) async {
     try {
-      final noticeRes = await sb
-          .from('death_notices')
-          .select('id, name, user_id')
-          .eq('id', deathNoticeId)
-          .maybeSingle()
-          .timeout(_queryTimeout);
-      final excludedUserId = (noticeRes?['user_id'] ?? '').toString();
+      final excludedUserId = '';
 
       final approvedRes = await sb
           .from('applications')
@@ -2035,7 +2076,7 @@ class _ManageFundPageState extends State<ManageFundPage> {
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
         builder: (context) {
-          final noticeName = (noticeRes?['name'] ?? 'Fund members').toString();
+          const noticeName = 'Fund members';
           return SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),

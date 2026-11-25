@@ -107,15 +107,19 @@ class ReportsService {
         .toList();
     final secretaryNamesById = <String, String>{};
     if (secretaryIds.isNotEmpty) {
-      final secretaries = List<Map<String, dynamic>>.from(
-        await sb
-            .from('users')
-            .select('id, full_name')
-            .inFilter('id', secretaryIds),
-      );
-      for (final secretary in secretaries) {
-        secretaryNamesById[(secretary['id'] ?? '').toString()] =
-            (secretary['full_name'] ?? '').toString().trim();
+      try {
+        final secretaries = List<Map<String, dynamic>>.from(
+          await sb
+              .from('users')
+              .select('id, full_name')
+              .inFilter('id', secretaryIds),
+        );
+        for (final secretary in secretaries) {
+          secretaryNamesById[(secretary['id'] ?? '').toString()] =
+              (secretary['full_name'] ?? '').toString().trim();
+        }
+      } catch (error) {
+        debugPrint('Unable to resolve disbursement secretary names: $error');
       }
     }
 
@@ -240,31 +244,6 @@ class ReportsService {
         .eq('dayung_unit_id', unitId);
     final applicationRows = List<Map<String, dynamic>>.from(applications);
 
-    final deathNotices = await sb
-        .from('death_notices')
-        .select('user_id, beneficiary_id, deceased_type')
-        .eq('dayung_unit_id', unitId);
-    final noticeRows = List<Map<String, dynamic>>.from(deathNotices);
-
-    final deceasedMembers = noticeRows
-        .where(
-          (row) =>
-              (row['deceased_type'] ?? 'member').toString().toLowerCase() ==
-              'member',
-        )
-        .map((row) => (row['user_id'] ?? '').toString())
-        .where((id) => id.isNotEmpty)
-        .toSet();
-    final deceasedBeneficiaries = noticeRows
-        .where(
-          (row) =>
-              (row['deceased_type'] ?? '').toString().toLowerCase() ==
-              'beneficiary',
-        )
-        .map((row) => (row['beneficiary_id'] ?? '').toString())
-        .where((id) => id.isNotEmpty)
-        .toSet();
-
     return {
       'added': applicationRows
           .where((row) => (row['status'] ?? '').toString() == 'approved')
@@ -272,8 +251,6 @@ class ReportsService {
       'removed': applicationRows
           .where((row) => row['isRemovedInDayung'] == true)
           .length,
-      'deceasedMembers': deceasedMembers.length,
-      'deceasedBeneficiaries': deceasedBeneficiaries.length,
     };
   }
 
@@ -399,16 +376,12 @@ class _ReportsPageState extends State<ReportsPage> {
   List<Map<String, dynamic>> disbursementActivities = [];
   List<Map<String, dynamic>> collectionReportRows = [];
   Map<String, bool> collectionClaimStatuses = {};
-  Map<String, int> memberActivitySummary = const {
-    'added': 0,
-    'removed': 0,
-    'deceasedMembers': 0,
-    'deceasedBeneficiaries': 0,
-  };
+  Map<String, int> memberActivitySummary = const {'added': 0, 'removed': 0};
   String? disbursementActivityError;
   String? collectionReportError;
   String? _selectedIndividualMemberId;
   bool loading = true;
+  bool _exportingReport = false;
   pw.ThemeData? _pdfTheme;
 
   @override
@@ -435,9 +408,16 @@ class _ReportsPageState extends State<ReportsPage> {
         collectionError = 'Unable to load collection reports.';
       }
 
-      final activities = await service.fetchDisbursementActivity(
-        unitId: widget.unitId,
-      );
+      List<Map<String, dynamic>> activities = [];
+      String? activityError;
+      try {
+        activities = await service.fetchDisbursementActivity(
+          unitId: widget.unitId,
+        );
+      } catch (error) {
+        debugPrint('Unable to load disbursement activity: $error');
+        activityError = 'Unable to load Disbursement Activity.';
+      }
       final collected = await service.fetchMoneyCollectedPerCollector(
         unitId: widget.unitId,
       );
@@ -462,7 +442,7 @@ class _ReportsPageState extends State<ReportsPage> {
         }
         disbursementActivities = activities;
         memberActivitySummary = activitySummary;
-        disbursementActivityError = null;
+        disbursementActivityError = activityError;
         moneyCollected = collected;
         newMembers = members;
         loading = false;
@@ -471,7 +451,6 @@ class _ReportsPageState extends State<ReportsPage> {
       debugPrint('Unable to load reports: $error');
       if (!mounted) return;
       setState(() {
-        disbursementActivityError = 'Unable to load Disbursement Activity.';
         loading = false;
       });
     }
@@ -689,7 +668,14 @@ class _ReportsPageState extends State<ReportsPage> {
     final boldFont = pw.Font.ttf(
       await rootBundle.load('assets/fonts/OpenSans-Bold.ttf'),
     );
-    _pdfTheme = pw.ThemeData.withFont(base: baseFont, bold: boldFont);
+    final fallbackFont = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/Montserrat-Regular.ttf'),
+    );
+    _pdfTheme = pw.ThemeData.withFont(
+      base: baseFont,
+      bold: boldFont,
+      fontFallback: [fallbackFont],
+    );
     return _pdfTheme!;
   }
 
@@ -853,221 +839,314 @@ class _ReportsPageState extends State<ReportsPage> {
   }
 
   Future<void> _printReport(_ReportExportOption option) async {
-    final pdfTheme = await _getPdfTheme();
-    final document = pw.Document(theme: pdfTheme);
-    final moneyTotals = _moneyCollectedMonthlyTotals();
-    final newMembersRows = _sortedNewMembersData();
-    final selectedMember = _reportMembers
-        .where((member) => member.id == _selectedIndividualMemberId)
-        .firstOrNull;
-    final now = DateTime.now();
+    if (_exportingReport) return;
+    setState(() => _exportingReport = true);
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      final pdfTheme = await _getPdfTheme();
+      final document = pw.Document(theme: pdfTheme);
+      final moneyTotals = _moneyCollectedMonthlyTotals();
+      final newMembersRows = _sortedNewMembersData();
+      final selectedMember = _reportMembers
+          .where((member) => member.id == _selectedIndividualMemberId)
+          .firstOrNull;
+      final individualRows = option == _ReportExportOption.individualCollection
+          ? _individualCollectionRows()
+          : <Map<String, dynamic>>[];
+      final now = DateTime.now();
 
-    final includeAll = option == _ReportExportOption.all;
-    document.addPage(
-      pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(24),
-        build: (context) {
-          final widgets = <pw.Widget>[
-            pw.Text(
-              'Reports',
-              style: pw.TextStyle(
-                fontSize: 22,
-                fontWeight: pw.FontWeight.bold,
-                color: PdfColor.fromInt(kPrimary.toARGB32()),
-              ),
-            ),
-            pw.SizedBox(height: 4),
-            pw.Text('Printed: ${now.toLocal()}'),
-            pw.SizedBox(height: 20),
-          ];
-
-          if (includeAll || option == _ReportExportOption.membershipActivity) {
-            widgets.add(
-              _buildPdfTableSection(
-                title: 'Membership Activity',
-                headers: const [
-                  'Members Added',
-                  'Members Removed',
-                  'Members Deceased',
-                  'Beneficiaries Deceased',
-                ],
-                rows: [
-                  [
-                    '${memberActivitySummary['added'] ?? 0}',
-                    '${memberActivitySummary['removed'] ?? 0}',
-                    '${memberActivitySummary['deceasedMembers'] ?? 0}',
-                    '${memberActivitySummary['deceasedBeneficiaries'] ?? 0}',
-                  ],
-                ],
-              ),
-            );
-            widgets.add(pw.SizedBox(height: 20));
-          }
-
-          if ((includeAll ||
-                  option == _ReportExportOption.individualCollection) &&
-              selectedMember != null) {
-            final rows = _individualCollectionRows();
-            final paidTotal = rows.fold<double>(0, (total, row) {
-              if ((row['status'] ?? '').toString().toLowerCase() != 'paid') {
-                return total;
+      final includeAll = option == _ReportExportOption.all;
+      document.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.all(24),
+          maxPages: option == _ReportExportOption.individualCollection
+              ? (individualRows.length ~/ 5 + 2).clamp(20, 1000).toInt()
+              : 20,
+          build: (context) {
+            if (option == _ReportExportOption.individualCollection) {
+              if (selectedMember == null) {
+                return [
+                  pw.Text('Select a deceased member to export this report.'),
+                ];
               }
-              return total + _reportAmount(row['amount']);
-            });
-            widgets.add(
-              _buildPdfTableSection(
-                title: 'Individual Collection Report - ${selectedMember.name}',
-                subtitle:
-                    'Total collected: ${_formatReportCurrency(paidTotal)}',
-                headers: const ['Contributor', 'Date', 'Amount', 'Status'],
-                rows: rows
-                    .map(
-                      (row) => [
-                        (row['contributor_name'] ?? 'Unknown contributor')
-                            .toString(),
-                        _formatReportDate(_paymentDate(row)),
-                        _formatReportCurrency(_reportAmount(row['amount'])),
-                        _paymentStatus(row),
+
+              final paidTotal = individualRows.fold<double>(0, (total, row) {
+                if ((row['status'] ?? '').toString().toLowerCase() != 'paid') {
+                  return total;
+                }
+                return total + _reportAmount(row['amount']);
+              });
+              final tableRows = individualRows
+                  .map(
+                    (row) => [
+                      (row['contributor_name'] ?? 'Unknown contributor')
+                          .toString(),
+                      _formatReportDate(_paymentDate(row)),
+                      _formatReportCurrency(_reportAmount(row['amount'])),
+                      _paymentStatus(row),
+                    ],
+                  )
+                  .toList();
+              final widgets = <pw.Widget>[
+                pw.Text(
+                  'Reports',
+                  style: pw.TextStyle(
+                    fontSize: 22,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColor.fromInt(kPrimary.toARGB32()),
+                  ),
+                ),
+                pw.SizedBox(height: 4),
+                pw.Text('Printed: ${now.toLocal()}'),
+                pw.SizedBox(height: 20),
+                pw.Text(
+                  'Individual Collection Report - ${selectedMember.name}',
+                  style: pw.TextStyle(
+                    fontSize: 16,
+                    fontWeight: pw.FontWeight.bold,
+                    color: PdfColor.fromInt(kPrimary.toARGB32()),
+                  ),
+                ),
+                pw.SizedBox(height: 4),
+                pw.Text(
+                  'Total collected: ${_formatReportCurrency(paidTotal)}',
+                  style: const pw.TextStyle(fontSize: 9),
+                ),
+                pw.SizedBox(height: 10),
+              ];
+
+              if (tableRows.isEmpty) {
+                widgets.add(
+                  pw.Text(
+                    collectionReportError == null
+                        ? 'No collection records are available for this member.'
+                        : 'Collection details could not be loaded.',
+                  ),
+                );
+              } else {
+                for (var start = 0; start < tableRows.length; start += 20) {
+                  if (start > 0) widgets.add(pw.SizedBox(height: 8));
+                  widgets.add(
+                    _buildPdfTable(
+                      headers: const [
+                        'Contributor',
+                        'Date',
+                        'Amount',
+                        'Status',
                       ],
-                    )
-                    .toList(),
-                emptyMessage: collectionReportError == null
-                    ? 'No collection records are available for this member.'
-                    : 'Collection details could not be loaded.',
-              ),
-            );
-            widgets.add(pw.SizedBox(height: 20));
-          }
+                      rows: tableRows.skip(start).take(20).toList(),
+                    ),
+                  );
+                }
+              }
+              return widgets;
+            }
 
-          if (includeAll ||
-              option == _ReportExportOption.consolidatedCollection) {
-            widgets.add(
-              _buildPdfTableSection(
-                title: 'Consolidated Collection Report',
-                headers: const [
-                  'Deceased Member',
-                  'Collected',
-                  'Collection Date',
-                  'Status',
-                  'Claim Status',
-                ],
-                rows: _consolidatedCollectionRows()
-                    .map(
-                      (row) => [
-                        '${row['deceased_member']}',
-                        _formatReportCurrency(row['collected']),
-                        _formatReportDate(row['date']),
-                        '${row['status']}',
-                        '${row['claim_status']}',
-                      ],
-                    )
-                    .toList(),
-                emptyMessage: collectionReportError == null
-                    ? 'No collection records are available.'
-                    : 'Collection details could not be loaded.',
+            final widgets = <pw.Widget>[
+              pw.Text(
+                'Reports',
+                style: pw.TextStyle(
+                  fontSize: 22,
+                  fontWeight: pw.FontWeight.bold,
+                  color: PdfColor.fromInt(kPrimary.toARGB32()),
+                ),
               ),
-            );
-            widgets.add(pw.SizedBox(height: 20));
-          }
+              pw.SizedBox(height: 4),
+              pw.Text('Printed: ${now.toLocal()}'),
+              pw.SizedBox(height: 20),
+            ];
 
-          if (includeAll ||
-              option == _ReportExportOption.disbursementActivity) {
-            widgets.add(
-              _buildPdfTableSection(
-                title: 'Disbursement Activity',
-                headers: const [
-                  'Beneficiary',
-                  'Deceased Member',
-                  'Amount Released',
-                  'Released By',
-                  'Date Released',
-                  'Status',
-                ],
-                rows: disbursementActivities
-                    .map(
-                      (row) => [
-                        '${row['beneficiary_name'] ?? 'Unknown beneficiary'}',
-                        '${row['deceased_member'] ?? 'Unknown member'}',
-                        _formatReportCurrency(row['amount']),
-                        '${row['released_by'] ?? 'Not recorded'}',
-                        formatPhilippineDateTime(row['released_at']),
-                        '${row['status'] ?? '—'}',
-                      ],
-                    )
-                    .toList(),
-                emptyMessage: disbursementActivityError == null
-                    ? 'No disbursement activity has been recorded.'
-                    : 'Disbursement activity could not be loaded.',
-              ),
-            );
-            widgets.add(pw.SizedBox(height: 20));
-          }
+            if (includeAll ||
+                option == _ReportExportOption.membershipActivity) {
+              widgets.add(
+                _buildPdfTableSection(
+                  title: 'Membership Activity',
+                  headers: const ['Members Added', 'Members Removed'],
+                  rows: [
+                    [
+                      '${memberActivitySummary['added'] ?? 0}',
+                      '${memberActivitySummary['removed'] ?? 0}',
+                    ],
+                  ],
+                ),
+              );
+              widgets.add(pw.SizedBox(height: 20));
+            }
 
-          if (includeAll || option == _ReportExportOption.moneyCollected) {
-            widgets.add(
-              _buildPdfBarSection(
-                title: 'Money Collected Per Collector (Monthly)',
-                subtitle:
-                    'Current year total: ₱${moneyTotals.fold(0.0, (sum, value) => sum + value).toStringAsFixed(0)}',
-                values: moneyTotals,
-                labels: _monthShortLabels,
-                barColor: PdfColor.fromInt(kPrimary.toARGB32()),
-                asCurrency: true,
-              ),
-            );
-            widgets.add(pw.SizedBox(height: 20));
-          }
+            if ((includeAll ||
+                    option == _ReportExportOption.individualCollection) &&
+                selectedMember != null) {
+              final rows = _individualCollectionRows();
+              final paidTotal = rows.fold<double>(0, (total, row) {
+                if ((row['status'] ?? '').toString().toLowerCase() != 'paid') {
+                  return total;
+                }
+                return total + _reportAmount(row['amount']);
+              });
+              widgets.add(
+                _buildPdfTableSection(
+                  title:
+                      'Individual Collection Report - ${selectedMember.name}',
+                  subtitle:
+                      'Total collected: ${_formatReportCurrency(paidTotal)}',
+                  headers: const ['Contributor', 'Date', 'Amount', 'Status'],
+                  rows: rows
+                      .map(
+                        (row) => [
+                          (row['contributor_name'] ?? 'Unknown contributor')
+                              .toString(),
+                          _formatReportDate(_paymentDate(row)),
+                          _formatReportCurrency(_reportAmount(row['amount'])),
+                          _paymentStatus(row),
+                        ],
+                      )
+                      .toList(),
+                  emptyMessage: collectionReportError == null
+                      ? 'No collection records are available for this member.'
+                      : 'Collection details could not be loaded.',
+                ),
+              );
+              widgets.add(pw.SizedBox(height: 20));
+            }
 
-          if (includeAll || option == _ReportExportOption.newMembers) {
-            widgets.add(
-              _buildPdfBarSection(
-                title: 'New Members Per Month',
-                subtitle: 'Approved members by month',
-                values: newMembersRows
-                    .map((row) => ((row['count'] as num?) ?? 0).toDouble())
-                    .toList(),
-                labels: newMembersRows
-                    .map(
-                      (row) =>
-                          _formatPdfMonthLabel((row['month'] ?? '').toString()),
-                    )
-                    .toList(),
-                barColor: PdfColor.fromInt(kAccent.toARGB32()),
-                asCurrency: false,
-              ),
-            );
-            widgets.add(pw.SizedBox(height: 12));
-            widgets.add(
-              _buildPdfTableSection(
-                title: 'New Members Per Month Details',
-                headers: const ['Month', 'Approved Members'],
-                rows: newMembersRows
-                    .map(
-                      (row) => [
-                        _formatMonthYear((row['month'] ?? '').toString()),
-                        '${row['count'] ?? 0}',
-                      ],
-                    )
-                    .toList(),
-              ),
-            );
-          }
+            if (includeAll ||
+                option == _ReportExportOption.consolidatedCollection) {
+              widgets.add(
+                _buildPdfTableSection(
+                  title: 'Consolidated Collection Report',
+                  headers: const [
+                    'Deceased Member',
+                    'Collected',
+                    'Collection Date',
+                    'Status',
+                    'Claim Status',
+                  ],
+                  rows: _consolidatedCollectionRows()
+                      .map(
+                        (row) => [
+                          '${row['deceased_member']}',
+                          _formatReportCurrency(row['collected']),
+                          _formatReportDate(row['date']),
+                          '${row['status']}',
+                          '${row['claim_status']}',
+                        ],
+                      )
+                      .toList(),
+                  emptyMessage: collectionReportError == null
+                      ? 'No collection records are available.'
+                      : 'Collection details could not be loaded.',
+                ),
+              );
+              widgets.add(pw.SizedBox(height: 20));
+            }
 
-          return widgets;
-        },
-      ),
-    );
+            if (includeAll ||
+                option == _ReportExportOption.disbursementActivity) {
+              widgets.add(
+                _buildPdfTableSection(
+                  title: 'Disbursement Activity',
+                  headers: const [
+                    'Beneficiary',
+                    'Deceased Member',
+                    'Amount Released',
+                    'Released By',
+                    'Date Released',
+                    'Status',
+                  ],
+                  rows: disbursementActivities
+                      .map(
+                        (row) => [
+                          '${row['beneficiary_name'] ?? 'Unknown beneficiary'}',
+                          '${row['deceased_member'] ?? 'Unknown member'}',
+                          _formatReportCurrency(row['amount']),
+                          '${row['released_by'] ?? 'Not recorded'}',
+                          formatPhilippineDateTime(row['released_at']),
+                          '${row['status'] ?? '—'}',
+                        ],
+                      )
+                      .toList(),
+                  emptyMessage: disbursementActivityError == null
+                      ? 'No disbursement activity has been recorded.'
+                      : 'Disbursement activity could not be loaded.',
+                ),
+              );
+              widgets.add(pw.SizedBox(height: 20));
+            }
 
-    await Printing.layoutPdf(onLayout: (_) async => document.save());
+            if (includeAll || option == _ReportExportOption.moneyCollected) {
+              widgets.add(
+                _buildPdfBarSection(
+                  title: 'Money Collected Per Collector (Monthly)',
+                  subtitle:
+                      'Current year total: ₱${moneyTotals.fold(0.0, (sum, value) => sum + value).toStringAsFixed(0)}',
+                  values: moneyTotals,
+                  labels: _monthShortLabels,
+                  barColor: PdfColor.fromInt(kPrimary.toARGB32()),
+                  asCurrency: true,
+                ),
+              );
+              widgets.add(pw.SizedBox(height: 20));
+            }
+
+            if (includeAll || option == _ReportExportOption.newMembers) {
+              widgets.add(
+                _buildPdfBarSection(
+                  title: 'New Members Per Month',
+                  subtitle: 'Approved members by month',
+                  values: newMembersRows
+                      .map((row) => ((row['count'] as num?) ?? 0).toDouble())
+                      .toList(),
+                  labels: newMembersRows
+                      .map(
+                        (row) => _formatPdfMonthLabel(
+                          (row['month'] ?? '').toString(),
+                        ),
+                      )
+                      .toList(),
+                  barColor: PdfColor.fromInt(kAccent.toARGB32()),
+                  asCurrency: false,
+                ),
+              );
+              widgets.add(pw.SizedBox(height: 12));
+              widgets.add(
+                _buildPdfTableSection(
+                  title: 'New Members Per Month Details',
+                  headers: const ['Month', 'Approved Members'],
+                  rows: newMembersRows
+                      .map(
+                        (row) => [
+                          _formatMonthYear((row['month'] ?? '').toString()),
+                          '${row['count'] ?? 0}',
+                        ],
+                      )
+                      .toList(),
+                ),
+              );
+            }
+
+            return widgets;
+          },
+        ),
+      );
+
+      await Printing.layoutPdf(onLayout: (_) async => document.save());
+    } catch (error, stackTrace) {
+      debugPrint('Unable to generate report PDF: $error');
+      debugPrintStack(stackTrace: stackTrace);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Unable to generate the report.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _exportingReport = false);
+    }
   }
 
-  pw.Widget _buildPdfTableSection({
-    required String title,
+  pw.Widget _buildPdfTable({
     required List<String> headers,
     required List<List<String>> rows,
-    String? subtitle,
-    String emptyMessage = 'No data available.',
   }) {
     pw.Widget cell(String value, {bool isHeader = false}) {
       return pw.Padding(
@@ -1082,6 +1161,36 @@ class _ReportsPageState extends State<ReportsPage> {
       );
     }
 
+    return pw.Table(
+      border: pw.TableBorder.all(
+        color: PdfColor.fromInt(kBorderColor.toARGB32()),
+      ),
+      children: [
+        pw.TableRow(
+          decoration: pw.BoxDecoration(color: PdfColor.fromInt(0xFFEFF6FF)),
+          children: headers
+              .map((header) => cell(header, isHeader: true))
+              .toList(),
+        ),
+        ...rows.map(
+          (row) => pw.TableRow(
+            children: List.generate(
+              headers.length,
+              (index) => cell(index < row.length ? row[index] : ''),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  pw.Widget _buildPdfTableSection({
+    required String title,
+    required List<String> headers,
+    required List<List<String>> rows,
+    String? subtitle,
+    String emptyMessage = 'No data available.',
+  }) {
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
@@ -1101,29 +1210,7 @@ class _ReportsPageState extends State<ReportsPage> {
         if (rows.isEmpty)
           pw.Text(emptyMessage)
         else
-          pw.Table(
-            border: pw.TableBorder.all(
-              color: PdfColor.fromInt(kBorderColor.toARGB32()),
-            ),
-            children: [
-              pw.TableRow(
-                decoration: pw.BoxDecoration(
-                  color: PdfColor.fromInt(0xFFEFF6FF),
-                ),
-                children: headers
-                    .map((header) => cell(header, isHeader: true))
-                    .toList(),
-              ),
-              ...rows.map(
-                (row) => pw.TableRow(
-                  children: List.generate(
-                    headers.length,
-                    (index) => cell(index < row.length ? row[index] : ''),
-                  ),
-                ),
-              ),
-            ],
-          ),
+          _buildPdfTable(headers: headers, rows: rows),
       ],
     );
   }
@@ -1229,9 +1316,20 @@ class _ReportsPageState extends State<ReportsPage> {
     return Align(
       alignment: Alignment.centerRight,
       child: FilledButton.icon(
-        onPressed: loading ? null : _showExportOptions,
-        icon: const Icon(Icons.print_rounded),
-        label: const Text('Generate Report'),
+        onPressed: loading || _exportingReport ? null : _showExportOptions,
+        icon: _exportingReport
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : const Icon(Icons.print_rounded),
+        label: Text(
+          _exportingReport ? 'Preparing report...' : 'Generate Report',
+        ),
         style: FilledButton.styleFrom(
           backgroundColor: kPrimary,
           foregroundColor: Colors.white,
@@ -1346,12 +1444,6 @@ class _ReportsPageState extends State<ReportsPage> {
                                       memberActivitySummary['added'] ?? 0,
                                   removedMembers:
                                       memberActivitySummary['removed'] ?? 0,
-                                  deceasedMembers:
-                                      memberActivitySummary['deceasedMembers'] ??
-                                      0,
-                                  deceasedBeneficiaries:
-                                      memberActivitySummary['deceasedBeneficiaries'] ??
-                                      0,
                                 ),
                               ),
                             ),

@@ -355,7 +355,8 @@ class _SecretaryDashboardPageState extends State<SecretaryDashboardPage> {
             .from('applications')
             .select('user_id')
             .eq('dayung_unit_id', unitId)
-            .eq('status', 'approved');
+            .eq('status', 'approved')
+            .or('isRemovedInDayung.is.null,isRemovedInDayung.eq.false');
 
         final ids = (apps as List)
             .map((e) => (e as Map)['user_id'])
@@ -365,17 +366,15 @@ class _SecretaryDashboardPageState extends State<SecretaryDashboardPage> {
         if (ids.isEmpty) {
           _activeMembersCount = 0;
         } else {
-          // Only count users who are NOT deceased
           final usersRows = await supabase
               .from('users')
               .select('id')
-              .inFilter('id', ids.toList())
-              .eq('is_deceased', false);
-          final alive = (usersRows as List)
+              .inFilter('id', ids.toList());
+          final validMembers = (usersRows as List)
               .map((e) => (e as Map)['id']?.toString())
               .whereType<String>()
               .toSet();
-          _activeMembersCount = alive.length;
+          _activeMembersCount = validMembers.length;
         }
       }
     } catch (_) {
@@ -630,7 +629,6 @@ class _SecretaryDashboardPageState extends State<SecretaryDashboardPage> {
         ),
       );
     }
-
   }
 
   Widget _buildModernHeader({bool showMenuButton = true}) {

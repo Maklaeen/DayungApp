@@ -8,14 +8,58 @@ const double dayungLocationRadiusKm = 20.0;
 const int minimumRecommendationPreferenceCount = 5;
 
 const List<String> _dayungFeeRanges = [
-  '50-100',
-  '100-150',
-  '150-200',
-  '200-250',
-  '250-300',
-  '300-350',
+  '50-99',
+  '100-149',
+  '150-199',
+  '200-249',
+  '250-299',
+  '300-399',
   '400 plus',
 ];
+
+String? normalizeDayungFeeRange(Object? value) {
+  final range = value?.toString().trim().toLowerCase();
+  if (range == null || range.isEmpty) return null;
+
+  const legacyRanges = {
+    '50-100': '50-99',
+    '100-150': '100-149',
+    '150-200': '150-199',
+    '200-250': '200-249',
+    '250-300': '250-299',
+    '300-350': '300-399',
+  };
+  if (legacyRanges.containsKey(range)) return legacyRanges[range];
+
+  for (final feeRange in _dayungFeeRanges) {
+    if (feeRange.toLowerCase() == range) return feeRange;
+  }
+  return null;
+}
+
+String formatDayungPreferenceVector(List<double> vector) {
+  String binaryValues(int start, int length) {
+    final values = List<String>.generate(length, (offset) {
+      final index = start + offset;
+      if (index >= vector.length) return '0';
+      return vector[index] == 1.0 ? '1' : '0';
+    });
+    return '[${values.join(', ')}]';
+  }
+
+  final sections = <String>[
+    'Meeting Schedule: ${binaryValues(0, 3)}',
+    'Available Payment Method: ${binaryValues(3, 3)}',
+    'Death Contribution: ${binaryValues(6, 7)}',
+    'Membership Fee: ${binaryValues(13, 7)}',
+    'Penalty Payment: ${binaryValues(20, 7)}',
+  ];
+
+  sections.add(
+    'Preferred Support Services: ${binaryValues(27, dayungServiceTagLabels.length)}',
+  );
+  return sections.join('\n');
+}
 
 bool hasEnoughRecommendationPreferences(int selectedCount) =>
     selectedCount >= minimumRecommendationPreferenceCount;
@@ -38,8 +82,12 @@ List<double> generateDayungPreferenceVector(Map<String, dynamic> preferences) {
   final meetingFrequency = preferences['meeting_frequency'];
   final paymentMethod = preferences['payment_method'];
 
-  List<double> amountVector(Object? amount) =>
-      _dayungFeeRanges.map((range) => amount == range ? 1.0 : 0.0).toList();
+  List<double> amountVector(Object? amount) {
+    final normalizedRange = normalizeDayungFeeRange(amount);
+    return _dayungFeeRanges
+        .map((range) => normalizedRange == range ? 1.0 : 0.0)
+        .toList();
+  }
 
   return [
     meetingFrequency == 'Weekly' ? 1.0 : 0.0,
@@ -51,7 +99,6 @@ List<double> generateDayungPreferenceVector(Map<String, dynamic> preferences) {
     ...amountVector(preferences['contribution_amount']),
     ...amountVector(preferences['membership_payment']),
     ...amountVector(preferences['penalty_payment']),
-    0.0,
     ...dayungServiceTagColumns.values.map(
       (column) => preferences[column] == true ? 1.0 : 0.0,
     ),
@@ -78,7 +125,7 @@ List<double> buildDayungRuleVector(Map<String, dynamic> rule) {
   final penaltyVector = _dayungFeeRanges.map((range) {
     final matches = hasExactPenalty
         ? isAmountInRange(exactPenalty, range)
-        : normalize(rule['penalty_payment']) == range;
+        : normalizeDayungFeeRange(rule['penalty_payment']) == range;
     return matches ? 1.0 : 0.0;
   });
 
@@ -92,7 +139,6 @@ List<double> buildDayungRuleVector(Map<String, dynamic> rule) {
     ...amountVector(rule['exactamountforcollection']),
     ...amountVector(rule['exactamountformembership']),
     ...penaltyVector,
-    rule['open_for_all'] == true ? 1.0 : 0.0,
     ...dayungServiceTagColumns.values.map(
       (column) => rule[column] == true ? 1.0 : 0.0,
     ),

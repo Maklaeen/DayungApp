@@ -50,8 +50,6 @@ void main() {
                   const PresidentSecretaryMemberReports(
                     addedMembers: 2,
                     removedMembers: 1,
-                    deceasedMembers: 0,
-                    deceasedBeneficiaries: 0,
                   ),
                   SizedBox(
                     width: 900,

@@ -118,27 +118,7 @@ class _CollectorDashboardPageState extends State<CollectorDashboardPage> {
 
   Future<void> _init() async {
     await _loadDayungFromPrefs();
-    await _ensureDayungId();
     await _fetchAll();
-  }
-
-  Future<void> _ensureDayungId() async {
-    if (_dayungUnitId != null) return;
-    try {
-      final uid = sb.auth.currentUser?.id;
-      if (uid == null) return;
-      final res = await sb
-          .from('users')
-          .select('dayung_unit_id')
-          .eq('id', uid)
-          .maybeSingle();
-      final id = res?['dayung_unit_id'];
-      if (id != null) {
-        setState(() => _dayungUnitId = int.tryParse(id.toString()));
-      }
-    } catch (_) {
-      /* ignore */
-    }
   }
 
   Future<void> _loadDayungFromPrefs() async {
@@ -292,12 +272,10 @@ class _CollectorDashboardPageState extends State<CollectorDashboardPage> {
       }
       final users = await sb
           .from('users')
-          .select('id,is_deceased')
+          .select('id')
           .inFilter('id', usersSet.toList());
-      final alive = List<Map<String, dynamic>>.from(
-        users,
-      ).where((u) => (u['is_deceased'] ?? false) == false).length;
-      _activeMembers = alive;
+      final validMembers = List<Map<String, dynamic>>.from(users).length;
+      _activeMembers = validMembers;
     } catch (_) {
       _activeMembers = 0;
     }

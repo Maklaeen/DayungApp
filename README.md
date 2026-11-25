@@ -53,22 +53,20 @@ supabase functions deploy superadmin-admin
 
 More detail is in `docs/supabase-edge-functions.md`.
 
-### Twilio SMS announcements
-
-SMS announcements are sent by the authenticated Express backend. Twilio credentials
+### Semaphore SMS announcements
+SMS announcements are sent by the authenticated Express backend. Semaphore credentials
 must stay on that server; never add them to the Flutter `.env` or app build flags.
 
-1. Create a Twilio account, verify or purchase a sender number, and note the Account
-   SID, Auth Token, and sender number in E.164 format (for example, `+1...`). Trial
-   accounts may only message verified recipient numbers.
+1. Create a Semaphore account and get an API key. Configure and verify a sender name
+   in Semaphore if you want to specify one.
 2. In `backend/`, install dependencies with `npm install` and create `.env` from
    `.env.example`. Set:
 
 - `SUPABASE_URL`
 - `SUPABASE_SERVICE_ROLE_KEY`
-- `TWILIO_ACCOUNT_SID`
-- `TWILIO_AUTH_TOKEN`
-- `TWILIO_FROM`
+- `SEMAPHORE_API_KEY`
+- `SEMAPHORE_SENDER_NAME` (optional; use an approved Semaphore sender name)
+- `CORS_ALLOWED_ORIGINS` (comma-separated production app origins; localhost is allowed for development)
 - `PORT`
 
 3. Start the backend with `npm start` and confirm `GET /health` returns `{ "ok": true }`.
@@ -88,7 +86,8 @@ must stay on that server; never add them to the Flutter `.env` or app build flag
    Delivery goes to approved members and unit officers with saved mobile numbers.
 
 The backend validates the Supabase session and President/unit assignment before sending.
-Twilio delivery costs apply, and trial accounts have additional recipient restrictions.
+Semaphore processes recipients in batches of up to 1,000 numbers. SMS charges and
+sender-name restrictions are subject to your Semaphore account.
 
 ## Security Notes
 

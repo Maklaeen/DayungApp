@@ -88,14 +88,13 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
     return data?['status']?.toString().toLowerCase() == 'paid';
   }
 
-  Future<Map<String, dynamic>?> getExistingUpload(String setAmountId) async {
+  Future<Map<String, dynamic>?> getExistingUpload() async {
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null || widget.dayungUnitId == null) return null;
 
     final data = await Supabase.instance.client
         .from('gcash_qr_codes')
-        .select('id, image_url, created_at')
-        .eq('set_amount_id', setAmountId)
+        .select('gcashcodesID, image_url, created_at')
         .eq('uploaded_by', user.id)
         .eq('dayung_unit_id', widget.dayungUnitId!)
         .maybeSingle();
@@ -109,7 +108,7 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
 
     final data = await Supabase.instance.client
         .from('gcash_qr_codes')
-        .select('id, amount, status, image_url, refno, created_at')
+        .select('gcashcodesID, amount, status, image_url, refno, created_at')
         .eq('uploaded_by', user.id)
         .eq('dayung_unit_id', widget.dayungUnitId!)
         .eq('payment_purpose', 'advance_payments')
@@ -483,7 +482,7 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
       }
 
       // Prevent multiple uploads for the same payment by the same user
-      final existingUpload = await getExistingUpload(setAmountId);
+      final existingUpload = await getExistingUpload();
       if (existingUpload != null) {
         messenger.showSnackBar(
           const SnackBar(
@@ -616,7 +615,7 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
                 : userdeceased);
 
       await Supabase.instance.client.from('gcash_qr_codes').insert({
-        'set_amount_id': setAmountId,
+        
         'userdeceased': dbUserDeceased,
         'amount': amount,
         'status': 'unpaid',
@@ -730,10 +729,7 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
               },
             )
           : const Center(
-              child: Text(
-                'QR unavailable',
-                style: TextStyle(color: kSubText),
-              ),
+              child: Text('QR unavailable', style: TextStyle(color: kSubText)),
             ),
     );
 
@@ -1382,12 +1378,10 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
                                           'Membership Payment';
                                       final amount = data['amount'];
                                       final paidStatus = i >= pending.length;
-                                      final setAmountId = data['id'].toString();
-
                                       return FutureBuilder<
                                         Map<String, dynamic>?
                                       >(
-                                        future: getExistingUpload(setAmountId),
+                                        future: getExistingUpload(),
                                         builder: (context, uploadSnapshot) {
                                           if (uploadSnapshot.hasError) {
                                             return Padding(
@@ -1452,17 +1446,19 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
                                                               horizontal: 10,
                                                               vertical: 6,
                                                             ),
-                                                        decoration:
-                                                            BoxDecoration(
-                                                          color: (paidStatus
-                                                                  ? Colors.green
-                                                                  : kWarn)
-                                                              .withValues(
-                                                                alpha: 0.1,
-                                                              ),
+                                                        decoration: BoxDecoration(
+                                                          color:
+                                                              (paidStatus
+                                                                      ? Colors
+                                                                            .green
+                                                                      : kWarn)
+                                                                  .withValues(
+                                                                    alpha: 0.1,
+                                                                  ),
                                                           borderRadius:
-                                                              BorderRadius
-                                                                  .circular(999),
+                                                              BorderRadius.circular(
+                                                                999,
+                                                              ),
                                                         ),
                                                         child: Text(
                                                           paidStatus

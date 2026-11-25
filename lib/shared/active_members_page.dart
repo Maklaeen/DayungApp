@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 const Color _kPrimary = Color(0xFF0D47A1);
 const Color _kSuccess = Color(0xFF10B981);
+const Color _kDanger = Color(0xFFC62828);
 
 class ActiveMembersPage extends StatefulWidget {
   final int dayungUnitId;
@@ -18,14 +19,14 @@ class ActiveMembersPage extends StatefulWidget {
 class _ActiveMembersPageState extends State<ActiveMembersPage> {
   Color get _onSurface => Theme.of(context).colorScheme.onSurface;
 
-  Color get _onSurfaceVariant =>
-      Theme.of(context).colorScheme.onSurfaceVariant;
+  Color get _onSurfaceVariant => Theme.of(context).colorScheme.onSurfaceVariant;
 
   static const int _pageSize = 10;
 
   final _sb = Supabase.instance.client;
   bool _loading = true;
   bool _savingGroups = false;
+  bool _canManageMembership = false;
   String? _error;
   List<Map<String, dynamic>> _members = [];
   String _search = '';
@@ -37,6 +38,7 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
   int _pageIndex = 0;
   int? _membersPerGroup;
   List<List<Map<String, dynamic>>> _serviceGroups = [];
+  final Set<String> _updatingMembershipUserIds = {};
 
   @override
   void initState() {
@@ -118,6 +120,7 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
             member['created_at'];
         uniqueMembers[entry.key] = {
           ...member,
+          'application_id': application?['id'],
           'membership_status': isInactive ? 'Inactive' : 'Active',
           'membership_joined_at': joinedAt,
           'membership_ended_at': membershipEndedAt,
@@ -131,6 +134,7 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
         uniqueMembers[userId] = {
           ...application,
           'user_id': userId,
+          'application_id': application['id'],
           'paid_at': null,
           'created_at': application['approved_at'],
           'type': 'membership_payment',
@@ -146,7 +150,15 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
           .eq('id', widget.dayungUnitId)
           .maybeSingle();
 
+      var canManageMembership = false;
       if (unitRow != null) {
+        final currentUserId = _sb.auth.currentUser?.id;
+        canManageMembership =
+            currentUserId != null &&
+            [unitRow['president_id'], unitRow['secretary_id']]
+                .whereType<Object>()
+                .any((id) => id.toString().trim() == currentUserId);
+
         final officerIds = <String>{};
         for (final key in ['president_id', 'secretary_id', 'treasurer_id']) {
           final value = unitRow[key];
@@ -197,6 +209,7 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
 
         setState(() {
           _members = membersList;
+          _canManageMembership = canManageMembership;
           _pageIndex = 0;
           _membersPerGroup = null;
           _serviceGroups = [];
@@ -271,6 +284,222 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
               '')
           .toString(),
     )?.toLocal();
+  }
+
+  String _philippinesNowIso() {
+    final now = DateTime.now();
+    final year = now.year.toString().padLeft(4, '0');
+    final month = now.month.toString().padLeft(2, '0');
+    final day = now.day.toString().padLeft(2, '0');
+    final hour = now.hour.toString().padLeft(2, '0');
+    final minute = now.minute.toString().padLeft(2, '0');
+    final second = now.second.toString().padLeft(2, '0');
+    final milliseconds = now.millisecond.toString().padLeft(3, '0');
+    final microseconds = now.microsecond.toString().padLeft(3, '0');
+    return '$year-$month-$day'
+        'T$hour:$minute:$second.$milliseconds$microseconds+08:00';
+  }
+
+  Future<void> _confirmRemove(Map<String, dynamic> member) async {
+    final user = member['user'] as Map?;
+    final memberName = (user?['full_name'] ?? 'this member').toString();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Remove Member',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontFamily: 'Montserrat',
+          ),
+        ),
+        content: Text(
+          'Move $memberName to removed members?',
+          style: const TextStyle(fontFamily: 'OpenSans'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _kDanger,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _removeMember(member);
+    }
+  }
+
+  Future<void> _confirmRestore(Map<String, dynamic> member) async {
+    final user = member['user'] as Map?;
+    final memberName = (user?['full_name'] ?? 'this member').toString();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text(
+          'Restore Member',
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontFamily: 'Montserrat',
+          ),
+        ),
+        content: Text(
+          'Restore $memberName to active members?',
+          style: const TextStyle(fontFamily: 'OpenSans'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _kSuccess,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _restoreMember(member);
+    }
+  }
+
+  Future<void> _removeMember(Map<String, dynamic> member) async {
+    final applicationId = member['application_id'];
+    final userId = (member['user_id'] ?? '').toString();
+    if (applicationId == null ||
+        userId.isEmpty ||
+        _updatingMembershipUserIds.contains(userId)) {
+      if (applicationId == null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to remove: application record not found.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    setState(() => _updatingMembershipUserIds.add(userId));
+
+    try {
+      final updatedRows = await _sb
+          .from('applications')
+          .update({
+            'isRemovedInDayung': true,
+            'updated_at': _philippinesNowIso(),
+          })
+          .eq('id', applicationId)
+          .eq('dayung_unit_id', widget.dayungUnitId)
+          .select('id, isRemovedInDayung');
+
+      final updatedApplication = updatedRows.isNotEmpty
+          ? Map<String, dynamic>.from(updatedRows.first)
+          : null;
+      if (updatedApplication == null ||
+          updatedApplication['isRemovedInDayung'] != true) {
+        throw StateError(
+          'No applications row was updated. Check the applications update policy.',
+        );
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _members.removeWhere(
+          (row) => (row['user_id'] ?? '').toString() == userId,
+        );
+        _updatingMembershipUserIds.remove(userId);
+        if (_pageIndex >= _pageCount) {
+          _pageIndex = _pageCount - 1;
+        }
+      });
+      await _load();
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      setState(() => _updatingMembershipUserIds.remove(userId));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to remove member: ${e.message}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _updatingMembershipUserIds.remove(userId));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to remove member: $e')));
+    }
+  }
+
+  Future<void> _restoreMember(Map<String, dynamic> member) async {
+    final applicationId = member['application_id'];
+    final userId = (member['user_id'] ?? '').toString();
+    if (applicationId == null ||
+        userId.isEmpty ||
+        _updatingMembershipUserIds.contains(userId)) {
+      if (applicationId == null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to restore: application record not found.'),
+          ),
+        );
+      }
+      return;
+    }
+
+    setState(() => _updatingMembershipUserIds.add(userId));
+
+    try {
+      final updatedRows = await _sb
+          .from('applications')
+          .update({
+            'isRemovedInDayung': false,
+            'updated_at': _philippinesNowIso(),
+          })
+          .eq('id', applicationId)
+          .eq('dayung_unit_id', widget.dayungUnitId)
+          .select('id, isRemovedInDayung');
+
+      final updatedApplication = updatedRows.isNotEmpty
+          ? Map<String, dynamic>.from(updatedRows.first)
+          : null;
+      if (updatedApplication == null ||
+          updatedApplication['isRemovedInDayung'] != false) {
+        throw StateError(
+          'No applications row was restored. Check the applications update policy.',
+        );
+      }
+
+      if (!mounted) return;
+      setState(() => _updatingMembershipUserIds.remove(userId));
+      await _load();
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      setState(() => _updatingMembershipUserIds.remove(userId));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to restore member: ${e.message}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _updatingMembershipUserIds.remove(userId));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to restore member: $e')));
+    }
   }
 
   List<int> get _availableJoinYears {
@@ -366,7 +595,9 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
                 onSelected: (_) => _setDateMode(mode),
                 selectedColor: Theme.of(context).colorScheme.primaryContainer,
                 labelStyle: TextStyle(
-                  color: _dateFilterMode == mode ? _kPrimary : _onSurfaceVariant,
+                  color: _dateFilterMode == mode
+                      ? _kPrimary
+                      : _onSurfaceVariant,
                   fontWeight: FontWeight.w700,
                   fontFamily: 'OpenSans',
                 ),
@@ -1047,6 +1278,8 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
               ),
             ),
             _buildMemberFilters(),
+            // TODO: Temporarily hidden.
+            /*
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               child: SizedBox(
@@ -1074,6 +1307,7 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
                 ),
               ),
             ),
+            */
             if (_serviceGroups.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -1189,7 +1423,7 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
                                           : 1050,
                                       dataRowMinHeight: 82,
                                       dataRowMaxHeight: 116,
-                                      columns: const [
+                                      columns: [
                                         DataColumn(label: Text('Member name')),
                                         DataColumn(
                                           label: Text('Date and time joined'),
@@ -1200,6 +1434,8 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
                                         DataColumn(
                                           label: Text('Membership ended'),
                                         ),
+                                        if (_canManageMembership)
+                                          DataColumn(label: Text('Action')),
                                       ],
                                       rows: _pagedFiltered
                                           .map(_memberDataRow)
@@ -1271,6 +1507,8 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
     final user = member['user'] as Map?;
     final name = (user?['full_name'] ?? 'Member').toString();
     final profileUrl = (user?['profile_url'] ?? '').toString();
+    final userId = (member['user_id'] ?? '').toString();
+    final isUpdating = _updatingMembershipUserIds.contains(userId);
     final joinedDate = _joinedDate(member);
     final status = (member['membership_status'] ?? 'Active').toString();
     final endedDate = DateTime.tryParse(
@@ -1343,6 +1581,43 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
               ],
             ),
           ),
+          if (_canManageMembership) ...[
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: isUpdating
+                  ? null
+                  : () => status == 'Inactive'
+                        ? _confirmRestore(member)
+                        : _confirmRemove(member),
+              style: TextButton.styleFrom(
+                foregroundColor: status == 'Inactive' ? _kSuccess : _kDanger,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 36),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: isUpdating
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      status == 'Inactive'
+                          ? Icons.person_add_alt_1_rounded
+                          : Icons.person_remove_rounded,
+                      size: 16,
+                    ),
+              label: Text(
+                isUpdating
+                    ? status == 'Inactive'
+                          ? 'Restoring'
+                          : 'Removing'
+                    : status == 'Inactive'
+                    ? 'Restore'
+                    : 'Remove',
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1352,6 +1627,8 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
     final u = r['user'] as Map?;
     final name = (u?['full_name'] ?? 'Member').toString();
     final profileUrl = (u?['profile_url'] ?? '').toString();
+    final userId = (r['user_id'] ?? '').toString();
+    final isUpdating = _updatingMembershipUserIds.contains(userId);
     final joinedAt = _joinedDate(r);
     final endedAt = DateTime.tryParse(
       (r['membership_ended_at'] ?? '').toString(),
@@ -1419,6 +1696,48 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
             ),
           ),
         ),
+        if (_canManageMembership)
+          DataCell(
+            TextButton.icon(
+              onPressed: isUpdating
+                  ? null
+                  : () => status == 'Inactive'
+                        ? _confirmRestore(r)
+                        : _confirmRemove(r),
+              style: TextButton.styleFrom(
+                foregroundColor: status == 'Inactive' ? _kSuccess : _kDanger,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: isUpdating
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      status == 'Inactive'
+                          ? Icons.person_add_alt_1_rounded
+                          : Icons.person_remove_rounded,
+                      size: 16,
+                    ),
+              label: Text(
+                isUpdating
+                    ? status == 'Inactive'
+                          ? 'Restoring'
+                          : 'Removing'
+                    : status == 'Inactive'
+                    ? 'Restore'
+                    : 'Remove',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                  fontFamily: 'Montserrat',
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }

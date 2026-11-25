@@ -73,16 +73,11 @@ class _SecretaryBeneficiariesTabState extends State<SecretaryBeneficiariesTab> {
       // 2. Get officials from dayung_units
       final unit = await supabase
           .from('dayung_units')
-          .select('president_id, secretary_id, treasurer_id, collector_id')
+          .select('president_id, secretary_id, treasurer_id')
           .eq('id', widget.dayungUnitId)
           .maybeSingle();
       if (unit != null) {
-        for (final key in [
-          'president_id',
-          'secretary_id',
-          'treasurer_id',
-          'collector_id',
-        ]) {
+        for (final key in ['president_id', 'secretary_id', 'treasurer_id']) {
           final id = unit[key];
           if (id != null && id.toString().trim().isNotEmpty) {
             memberUserIds.add(id.toString());

@@ -172,12 +172,6 @@ class _LedgerBalancePageState extends State<LedgerBalancePage> {
           final date = row['iscollectedbytreasurer_date'];
           return date != null && date.toString().isNotEmpty;
         }).length;
-        debugPrint(
-          '[LedgerBalance] payments=${rawPaymentRows.length}, '
-          'deceasedPayments=${deceasedPaymentRows.length}, '
-          'treasurerCollected=${collectedRows.length}, '
-          'collectedWithDate=$collectedRowsWithDate',
-        );
       }
 
       final paymentRows = rawPaymentRows.where((row) {
@@ -796,21 +790,10 @@ class _LedgerBalancePageState extends State<LedgerBalancePage> {
     var searchQuery = '';
 
     if (kDebugMode) {
-      debugPrint(
-        '[LedgerBalance] Opening contributor table: '
-        'rows=${contributors.length}, columns=4, '
-        'viewportWidth=${MediaQuery.sizeOf(context).width}',
-      );
       for (var index = 0; index < contributors.length; index++) {
         final contributor = contributors[index];
         final rawDate = contributor['received_at'];
         final displayedDate = _normalizeReceivedDate(rawDate) ?? '—';
-        debugPrint(
-          '[LedgerBalance] row[$index]: '
-          'collectedPayments=${contributor['collected_payment_count']}, '
-          'totalPayments=${contributor['payment_count']}, '
-          'received_at=$rawDate, displayedDate=$displayedDate',
-        );
       }
     }
 

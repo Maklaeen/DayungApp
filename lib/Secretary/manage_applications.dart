@@ -52,8 +52,6 @@ Map<String, dynamic> buildMembershipPaymentPayload({
     'paid_at': null,
     'collected_by': null,
 
-    'userdeceased': null,
-    'deceased_name': null,
     'message': null,
     'claim_id': null,
     'is_due': null,
@@ -73,7 +71,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
   String _filter = 'pending'; // pending | approved | rejected
   bool _loading = true;
   List<Map<String, dynamic>> _apps = [];
-  Set<String> _deceasedUserIds = {};
   final _searchController = TextEditingController();
   String _searchQuery = '';
   String? _error;
@@ -191,13 +188,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
     }).toList();
   }
 
-  int get _flaggedVisibleCount {
-    return _visibleApps.where((app) {
-      final userId = (app['user_id'] ?? '').toString();
-      return _deceasedUserIds.contains(userId);
-    }).length;
-  }
-
   String get _filterLabel {
     switch (_filter) {
       case 'approved':
@@ -287,12 +277,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
               value: '${_visibleApps.length}',
               tone: kPrimaryDark,
             ),
-          _overviewStat(
-            icon: Icons.warning_amber_rounded,
-            label: 'Flagged',
-            value: '$_flaggedVisibleCount',
-            tone: const Color(0xFFF59E0B),
-          ),
         ],
       ),
     );
@@ -647,185 +631,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
     );
   }
 
-  Future<void> _openDeceasedDetails(String userId) async {
-    final unitId = _currentUnitId;
-    if (unitId == null) return;
-    try {
-      List<dynamic> res;
-      try {
-        res = await _supabase.rpc(
-          'sec_get_deceased_details',
-          params: {'p_user_id': userId, 'p_exclude_unit_id': unitId},
-        );
-      } catch (_) {
-        res = await _supabase
-            .from('death_notices')
-            .select(
-              'id, name, date_of_death, deceased_age, dob, dayung_unit_id, deceased_type, death_certificate_url, barangay',
-            )
-            .eq('user_id', userId)
-            .neq('dayung_unit_id', unitId)
-            .or('deceased_type.is.null,deceased_type.eq.member')
-            .order('date_of_death', ascending: false);
-      }
-
-      final items = List<Map<String, dynamic>>.from(res);
-
-      final unitIds = items
-          .map((e) => e['dayung_unit_id'])
-          .where((v) => v != null)
-          .toSet()
-          .toList();
-      Map<int, String> unitNames = {};
-      Map<int, String> unitCities = {};
-      if (unitIds.isNotEmpty) {
-        final urows = await _supabase
-            .from('dayung_units')
-            .select('id, name, city')
-            .inFilter('id', unitIds);
-        for (final r in urows as List) {
-          final m = Map<String, dynamic>.from(r as Map);
-          final id = m['id'] is int
-              ? m['id'] as int
-              : int.tryParse('${m['id']}');
-          if (id != null) {
-            unitNames[id] = (m['name'] ?? 'Dayung').toString();
-            unitCities[id] = (m['city'] ?? '').toString();
-          }
-        }
-      }
-
-      if (!mounted) return;
-      if (items.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('No deceased details found.')),
-        );
-        return;
-      }
-      _showDeceasedDetailsSheet(items, unitNames, unitCities);
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Failed to load deceased details')),
-      );
-    }
-  }
-
-  void _showDeceasedDetailsSheet(
-    List<Map<String, dynamic>> items,
-    Map<int, String> unitNames,
-    Map<int, String> unitCities,
-  ) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) {
-        final height = MediaQuery.of(ctx).size.height * 0.92;
-        return Container(
-          height: height,
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: Column(
-            children: [
-              SecretarySheetHeader(
-                title: 'Deceased Details',
-                subtitle:
-                    'Review other recorded death notices linked to this applicant.',
-                onClose: () => Navigator.pop(ctx),
-              ),
-              Expanded(
-                child: ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-                  itemCount: items.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
-                  itemBuilder: (_, i) {
-                    final n = items[i];
-                    final unitId = (n['dayung_unit_id'] is int)
-                        ? n['dayung_unit_id'] as int
-                        : int.tryParse('${n['dayung_unit_id']}');
-                    final unitName = unitId != null
-                        ? (unitNames[unitId] ?? 'Dayung')
-                        : 'Dayung';
-                    final dod = n['date_of_death']?.toString();
-                    final age = n['deceased_age']?.toString();
-                    final dob = n['dob']?.toString();
-                    final type = (n['deceased_type'] ?? 'member').toString();
-                    final cert = (n['death_certificate_url'] ?? '').toString();
-                    final name = (n['name'] ?? '').toString();
-                    final cityTop = (n['city'] ?? '').toString();
-                    final cityFromUnit = unitId != null
-                        ? (unitCities[unitId] ?? '')
-                        : '';
-                    final loc =
-                        [
-                              n['barangay'],
-                              (cityTop.isNotEmpty ? cityTop : cityFromUnit),
-                            ]
-                            .where(
-                              (e) => (e ?? '').toString().trim().isNotEmpty,
-                            )
-                            .join(', ');
-
-                    return Container(
-                      padding: const EdgeInsets.all(18),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: kBorderColor),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            unitName,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 16,
-                              color: kPrimaryDark,
-                              fontFamily: 'Montserrat',
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          if (name.isNotEmpty)
-                            _sheetDetailRow(Icons.person_rounded, name),
-                          if (type.isNotEmpty)
-                            _sheetDetailRow(Icons.badge_rounded, type),
-                          if (dob != null && dob.isNotEmpty)
-                            _sheetDetailRow(Icons.cake_rounded, dob),
-                          if (age != null && age.isNotEmpty)
-                            _sheetDetailRow(Icons.timelapse_rounded, age),
-                          if (dod != null && dod.isNotEmpty)
-                            _sheetDetailRow(Icons.event_rounded, dod),
-                          if (loc.isNotEmpty)
-                            _sheetDetailRow(Icons.place_rounded, loc),
-                          if (cert.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: OutlinedButton.icon(
-                                icon: const Icon(Icons.picture_as_pdf_rounded),
-                                label: const Text('Open death certificate'),
-                                onPressed: () => _openCertificateViewer(cert),
-                              ),
-                            ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
   Future<void> _fetchApplications({int? forUnitId}) async {
     final unitId =
         forUnitId ??
@@ -837,7 +642,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
       setState(() {
         _apps = [];
         _loading = false;
-        _deceasedUserIds = {};
       });
       return;
     }
@@ -851,7 +655,7 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
           .from('applications')
           .select(
             // Include user_id so we can flag per user.
-            'id, user_id, status, applied_at, dayung_unit_id, rejection_reason, rejection_date, users(id, full_name, email, profile_url)',
+            'id, user_id, status, applied_at, dayung_unit_id, rejection_reason, rejection_date, users(id, full_name, email)',
           )
           .eq('dayung_unit_id', unitId); // single authoritative filter
 
@@ -864,38 +668,14 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
         final rid = v is int ? v : int.tryParse('$v');
         return rid == unitId;
       }).toList();
-      // Build deceased flags (any death_notice for the user in a different unit)
-      final userIds = list
-          .map((r) => r['user_id'])
-          .where((id) => id != null)
-          .map((id) => id.toString())
-          .toSet()
-          .toList();
-      Set<String> deceased = {};
-      if (userIds.isNotEmpty) {
-        final dnRows = await _supabase
-            .from('death_notices')
-            .select('user_id, dayung_unit_id, deceased_type')
-            .inFilter('user_id', userIds)
-            .neq('dayung_unit_id', unitId) // deceased in other unit(s)
-            .or(
-              'deceased_type.is.null,deceased_type.eq.member',
-            ); // treat null/member as member
-        deceased = Set<String>.from(
-          (dnRows as List)
-              .map((r) => (r as Map)['user_id'])
-              .where((v) => v != null)
-              .map((v) => v.toString()),
-        );
-      }
 
       if (!mounted) return;
       setState(() {
         _apps = list;
         _loading = false;
-        _deceasedUserIds = deceased;
       });
     } on PostgrestException catch (e) {
+      debugPrint('Failed to fetch applications: $e');
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -904,7 +684,8 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Load failed: ${e.message}')));
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint('Unexpected error fetching applications: $error\n$stackTrace');
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -988,32 +769,7 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
     }
   }
 
-  Future<void> _approve(
-    int applicationId, {
-    required bool deceasedElsewhere,
-  }) async {
-    if (deceasedElsewhere) {
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Applicant flagged'),
-          content: const Text(
-            'This user is marked as deceased in other dayung. Proceed to approve?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Approve'),
-            ),
-          ],
-        ),
-      );
-      if (proceed != true) return;
-    }
+  Future<void> _approve(int applicationId) async {
     try {
       final applicationRow = await _supabase
           .from('applications')
@@ -1887,11 +1643,7 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
                                     onPressed: () {
                                       Navigator.pop(ctx);
                                       if (applicationId != null) {
-                                        _approve(
-                                          applicationId,
-                                          deceasedElsewhere: _deceasedUserIds
-                                              .contains(userId),
-                                        );
+                                        _approve(applicationId);
                                       }
                                     },
                                     style: FilledButton.styleFrom(
@@ -2132,8 +1884,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
                                     dataRowMinHeight: 56,
                                     dataRowMaxHeight: _filter == 'rejected'
                                         ? 160
-                                        : _flaggedVisibleCount > 0
-                                        ? 128
                                         : 104,
                                     columnSpacing: 14,
                                     horizontalMargin: 12,
@@ -2161,7 +1911,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
                                         DataColumn(label: Text('Rejected on')),
                                       ],
                                       DataColumn(label: Text('Status')),
-                                      DataColumn(label: Text('Qualification')),
                                       DataColumn(label: Text('Actions')),
                                     ],
                                     rows: visibleApps
@@ -2199,7 +1948,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
     final status = (app['status'] ?? '').toString();
     final userId = (app['user_id'] ?? '').toString();
     final userName = (user?['full_name'] ?? 'Member').toString();
-    final deceasedElsewhere = _deceasedUserIds.contains(userId);
     final statusTone = _statusColor(status);
     final dayungUnitId = app['dayung_unit_id'] as int;
     final applicationId = app['id'] as int;
@@ -2315,19 +2063,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
               ),
             ),
           ),
-          if (deceasedElsewhere) ...[
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () => _openDeceasedDetails(userId),
-              icon: const Icon(Icons.info_outline),
-              label: const Text('View deceased details'),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'This user is marked as deceased in another dayung.',
-              style: TextStyle(color: kDanger, fontWeight: FontWeight.w700),
-            ),
-          ],
         ],
       ),
     );
@@ -2391,7 +2126,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
     final status = (app['status'] ?? '').toString();
     final userId = (app['user_id'] ?? '').toString();
     final userName = (user?['full_name'] ?? 'Member').toString();
-    final deceasedElsewhere = _deceasedUserIds.contains(userId);
     final statusTone = _statusColor(status);
     final dayungUnitId = app['dayung_unit_id'] as int;
     final applicationId = app['id'] as int;
@@ -2455,7 +2189,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
           ),
         ),
       ),
-      DataCell(_qualificationStatus(userId, dayungUnitId)),
       DataCell(
         Column(
           mainAxisSize: MainAxisSize.min,
@@ -2492,28 +2225,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
                 ),
               ),
             ),
-            if (deceasedElsewhere) ...[
-              OutlinedButton.icon(
-                icon: const Icon(Icons.info_outline),
-                label: const Text('View deceased details'),
-                onPressed: () => _openDeceasedDetails(userId),
-              ),
-              const Row(
-                children: [
-                  Icon(Icons.warning_amber_rounded, size: 16, color: kDanger),
-                  SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      'This user is marked as deceased in another dayung.',
-                      style: TextStyle(
-                        color: kDanger,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
           ],
         ),
       ),

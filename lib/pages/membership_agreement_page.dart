@@ -198,17 +198,10 @@ class _MembershipAgreementPageState extends State<MembershipAgreementPage> {
           return savedUnitId;
         }
       }
-
-      final userRow = await Supabase.instance.client
-          .from('users')
-          .select('dayung_unit_id')
-          .eq('id', userId)
-          .maybeSingle();
-      final userUnitId = _parseUnitId(userRow?['dayung_unit_id']);
-      return userUnitId;
     } catch (_) {
       return null;
     }
+    return null;
   }
 
   int? _parseUnitId(dynamic value) {

@@ -181,7 +181,7 @@ class _CollectorOverallReportsPageState
         await client
             .from('gcash_qr_codes')
             .select(
-              'id, uploaded_by, userdeceased, amount, status, created_at, '
+              'gcashcodesID, uploaded_by, userdeceased, amount, status, created_at, '
               'dayung_unit_id, payment_purpose, type, refno',
             )
             .eq('dayung_unit_id', widget.dayungUnitId)

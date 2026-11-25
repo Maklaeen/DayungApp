@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:capstone_app/utils/input_safety.dart';
+import 'package:capstone_app/utils/dayung_service_tags.dart';
 import 'package:intl/intl.dart';
 
 class AddServiceDialog extends StatefulWidget {
   final Map<String, dynamic> deathNotice;
+  final int dayungUnitId;
   final VoidCallback onServiceAdded;
 
   const AddServiceDialog({
     super.key,
     required this.deathNotice,
+    required this.dayungUnitId,
     required this.onServiceAdded,
   });
 
@@ -26,6 +29,51 @@ class _AddServiceDialogState extends State<AddServiceDialog> {
   int _required = 1;
   bool _obligated = true;
   bool _saving = false;
+  bool _loadingServiceOptions = true;
+  String? _serviceOptionsError;
+  List<String> _serviceOptions = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadServiceOptions();
+  }
+
+  Future<void> _loadServiceOptions() async {
+    setState(() {
+      _loadingServiceOptions = true;
+      _serviceOptionsError = null;
+    });
+
+    try {
+      final columns = dayungServiceTagLabels
+          .map((label) => dayungServiceTagColumns[label]!)
+          .join(', ');
+      final rules = await Supabase.instance.client
+          .from('dayung_rules')
+          .select(columns)
+          .eq('dayung_unit_id', widget.dayungUnitId)
+          .maybeSingle();
+      final options = dayungServiceTagLabels
+          .where((label) => rules?[dayungServiceTagColumns[label]] == true)
+          .toList();
+
+      if (!mounted) return;
+      setState(() {
+        _serviceOptions = options;
+        if (!_serviceOptions.contains(_serviceName)) {
+          _serviceName = '';
+        }
+        _loadingServiceOptions = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _serviceOptionsError = 'Could not load service choices: $error';
+        _loadingServiceOptions = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -123,26 +171,58 @@ class _AddServiceDialogState extends State<AddServiceDialog> {
                       ],
                     ),
                     const SizedBox(height: 18),
-                    TextFormField(
-                      inputFormatters: AppInputSecurity.singleLineFormatters(
-                        maxLength: 120,
-                      ),
+                    DropdownButtonFormField<String>(
+                      initialValue: _serviceOptions.contains(_serviceName)
+                          ? _serviceName
+                          : null,
+                      items: _serviceOptions
+                          .map(
+                            (service) => DropdownMenuItem(
+                              value: service,
+                              child: Text(service),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: _saving || _loadingServiceOptions
+                          ? null
+                          : (value) {
+                              setState(() => _serviceName = value ?? '');
+                            },
                       decoration: InputDecoration(
                         labelText: 'Type of Service',
-                        hintText: 'Ex. Vigil, Wake Assistance, Burial Service',
+                        hintText: 'Select a service',
+                        helperText: _loadingServiceOptions
+                            ? 'Loading available services...'
+                            : _serviceOptionsError ??
+                                  (_serviceOptions.isEmpty
+                                      ? 'No services are enabled for this Dayung unit.'
+                                      : null),
+                        suffixIcon: _loadingServiceOptions
+                            ? const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            : _serviceOptionsError != null
+                            ? IconButton(
+                                tooltip: 'Retry loading services',
+                                onPressed: _loadServiceOptions,
+                                icon: const Icon(Icons.refresh_rounded),
+                              )
+                            : null,
                         prefixIcon: const Icon(Icons.design_services_rounded),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(16),
                         ),
                       ),
-                      onChanged: (v) => _serviceName =
-                          AppInputSecurity.sanitizePlainText(v, maxLength: 120),
-                      validator: (v) => AppInputSecurity.validateSafeText(
-                        v,
-                        fieldName: 'Type of Service',
-                        minLength: 2,
-                        maxLength: 120,
-                      ),
+                      validator: (value) => value == null || value.isEmpty
+                          ? 'Select a service type.'
+                          : null,
                     ),
                     const SizedBox(height: 14),
                     // Start Schedule Picker
@@ -500,8 +580,7 @@ class _AddServiceDialogState extends State<AddServiceDialog> {
                                             : _required,
                                         'userdeceased':
                                             widget.deathNotice['user_id'],
-                                        'dayung_unit_id': widget
-                                            .deathNotice['dayung_unit_id'],
+                                        'dayung_unit_id': widget.dayungUnitId,
                                         'created_at': DateTime.now()
                                             .toIso8601String(),
                                         'claim_id': widget.deathNotice['id'],

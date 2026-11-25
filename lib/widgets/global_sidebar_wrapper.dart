@@ -10,7 +10,6 @@ import 'package:capstone_app/utils/theme_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:capstone_app/Providers/dayung_role_provider.dart';
 
 class GlobalSidebarWrapper extends StatefulWidget {
@@ -116,19 +115,13 @@ class _GlobalSidebarWrapperState extends State<GlobalSidebarWrapper> {
   }
 
   Future<void> _switchAccount() async {
-    final userId = Supabase.instance.client.auth.currentUser?.id;
     final selected = await Navigator.push<Map<String, dynamic>>(
       context,
       MaterialPageRoute(builder: (_) => const SelectDayungPage()),
     );
     if (!mounted || selected == null || selected['id'] == null) return;
-    if (userId == null) return;
 
     try {
-      await Supabase.instance.client
-          .from('users')
-          .update({'dayung_unit_id': selected['id']})
-          .eq('id', userId);
       await _loadUserInfo();
     } catch (_) {
       if (!mounted) return;

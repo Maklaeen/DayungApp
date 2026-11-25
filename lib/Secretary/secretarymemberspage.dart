@@ -47,7 +47,7 @@ class _SecretaryMembersPageState extends State<SecretaryMembersPage>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
+    _tabController = TabController(length: 2, vsync: this);
     _load();
   }
 
@@ -88,7 +88,7 @@ class _SecretaryMembersPageState extends State<SecretaryMembersPage>
           .from('applications')
           .select(
             'user_id, status, dayung_unit_id, approved_at, isRemovedInDayung, '
-            'user:users(id, full_name, email, profile_url, is_deceased, date_of_death)',
+            'user:users(id, full_name, email, profile_url, date_of_death)',
           )
           .eq('dayung_unit_id', dayungId) // <--- strict filter!
           .inFilter('status', ['approved', 'pending'])
@@ -153,21 +153,12 @@ class _SecretaryMembersPageState extends State<SecretaryMembersPage>
   List<Map<String, dynamic>> get _approved => _rows.where((r) {
     final status = (r['status'] ?? '').toString();
     final removedInDayung = r['isRemovedInDayung'] == true;
-    final u = r['user'] as Map<String, dynamic>?;
-    final deceased = (u?['is_deceased'] == true);
-    return status == 'approved' && !removedInDayung && !deceased;
+    return status == 'approved' && !removedInDayung;
   }).toList();
 
   List<Map<String, dynamic>> get _pending => _rows.where((r) {
     final status = (r['status'] ?? '').toString();
-    final u = r['user'] as Map<String, dynamic>?;
-    final deceased = (u?['is_deceased'] == true);
-    return status == 'pending' && !deceased;
-  }).toList();
-
-  List<Map<String, dynamic>> get _deceased => _rows.where((r) {
-    final u = r['user'] as Map<String, dynamic>?;
-    return (u?['is_deceased'] == true);
+    return status == 'pending';
   }).toList();
 
   @override
@@ -334,12 +325,11 @@ class _SecretaryMembersPageState extends State<SecretaryMembersPage>
                                 selected: _tabController.index == 0,
                                 onTap: () => _tabController.animateTo(0),
                               ),
-
                               _NavTab(
-                                label: 'Deceased',
-                                icon: Icons.person_off_rounded,
-                                selected: _tabController.index == 2,
-                                onTap: () => _tabController.animateTo(2),
+                                label: 'Pending',
+                                icon: Icons.hourglass_empty_rounded,
+                                selected: _tabController.index == 1,
+                                onTap: () => _tabController.animateTo(1),
                               ),
                             ],
                           );
@@ -405,10 +395,6 @@ class _SecretaryMembersPageState extends State<SecretaryMembersPage>
                                       children: [
                                         _memberList(_approved, mode: 'active'),
                                         _memberList(_pending, mode: 'pending'),
-                                        _memberList(
-                                          _deceased,
-                                          mode: 'deceased',
-                                        ),
                                       ],
                                     ),
                                   ),
@@ -493,18 +479,13 @@ class _SecretaryMembersPageState extends State<SecretaryMembersPage>
 
     String chipText;
     Color chipColor;
-    if (mode == 'deceased') {
-      chipText = 'deceased';
-      chipColor = colors.error;
-    } else {
-      final status = (r['status'] ?? '').toString();
-      chipText = status;
-      chipColor = status == 'approved'
-          ? colors.secondary
-          : status == 'pending'
-          ? colors.tertiary
-          : colors.onSurfaceVariant;
-    }
+    final status = (r['status'] ?? '').toString();
+    chipText = status;
+    chipColor = status == 'approved'
+        ? colors.secondary
+        : status == 'pending'
+        ? colors.tertiary
+        : colors.onSurfaceVariant;
 
     final title = (u?['full_name'] as String?)?.trim().isNotEmpty == true
         ? (u?['full_name'] as String).trim()

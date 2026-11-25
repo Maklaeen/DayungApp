@@ -7,16 +7,13 @@ import 'package:capstone_app/Treasurer/membership_page.dart';
 import 'package:capstone_app/Treasurer/treasclaims.dart';
 import 'package:capstone_app/Treasurer/treascontributions.dart';
 import 'package:capstone_app/Treasurer/ledger_balance.dart';
-import 'package:capstone_app/Treasurer/payment_release_history.dart';
 import 'package:capstone_app/Treasurer/treasurer_payment_page.dart';
 import 'package:capstone_app/Treasurer/paid_unpaid_members_page.dart';
 import 'package:capstone_app/Collector/gcash_qr_page.dart';
 import 'package:capstone_app/pages/notification.dart';
 import 'package:capstone_app/pages/recentdeathnotices.dart';
 import 'package:capstone_app/pages/reports.dart' as shared_reports;
-import 'package:capstone_app/Treasurer/assign_collectors_page.dart';
 import 'package:capstone_app/Treasurer/treasurer_collector_view.dart';
-import 'package:capstone_app/Treasurer/treasurer_overall_reports.dart';
 import 'package:capstone_app/shared/active_members_page.dart';
 import 'package:capstone_app/shared/dayung_role_navigation_bar.dart';
 import 'package:capstone_app/shared/names_only_members_page.dart';
@@ -816,6 +813,7 @@ class _TreasurerDashboardPageState extends State<TreasurerDashboardPage> {
           ).then((_) => _fetchAll());
         },
       ),
+      /* Temporarily hidden.
       _buildModernActionCard(
         icon: Icons.receipt_long_rounded,
         title: 'Collection Reports',
@@ -836,6 +834,7 @@ class _TreasurerDashboardPageState extends State<TreasurerDashboardPage> {
           );
         },
       ),
+      */
       _buildModernActionCard(
         icon: Icons.account_balance_wallet_rounded,
         title: 'Manage Fund',
@@ -855,6 +854,7 @@ class _TreasurerDashboardPageState extends State<TreasurerDashboardPage> {
           ).then((_) => _fetchAll());
         },
       ),
+      /* Temporarily hidden.
       _buildModernActionCard(
         icon: Icons.history_rounded,
         title: 'Payment Release History',
@@ -875,6 +875,7 @@ class _TreasurerDashboardPageState extends State<TreasurerDashboardPage> {
           );
         },
       ),
+      */
       _buildModernActionCard(
         icon: Icons.payments_rounded,
         title: 'Advance Payment',
@@ -914,26 +915,26 @@ class _TreasurerDashboardPageState extends State<TreasurerDashboardPage> {
           );
         },
       ),
-      _buildModernActionCard(
-        icon: Icons.group_add_rounded,
-        title: 'Assign Collectors',
-        color: colors.primary,
-        onTap: () {
-          if (_dayungUnitId == null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Select a Dayung first')),
-            );
-            return;
-          }
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) =>
-                  AssignCollectorsPage(dayungUnitId: _dayungUnitId!),
-            ),
-          );
-        },
-      ),
+      // _buildModernActionCard(
+      //   icon: Icons.group_add_rounded,
+      //   title: 'Assign Collectors',
+      //   color: colors.primary,
+      //   onTap: () {
+      //     if (_dayungUnitId == null) {
+      //       ScaffoldMessenger.of(context).showSnackBar(
+      //         const SnackBar(content: Text('Select a Dayung first')),
+      //       );
+      //       return;
+      //     }
+      //     Navigator.push(
+      //       context,
+      //       MaterialPageRoute(
+      //         builder: (_) =>
+      //             AssignCollectorsPage(dayungUnitId: _dayungUnitId!),
+      //       ),
+      //     );
+      //   },
+      // ),
       _buildModernActionCard(
         icon: Icons.people_alt_rounded,
         title: 'Membership',
@@ -988,21 +989,21 @@ class _TreasurerDashboardPageState extends State<TreasurerDashboardPage> {
           );
         },
       ),
-      _buildModernActionCard(
-        icon: Icons.assessment_rounded,
-        title: 'Overall Reports',
-        color: colors.primary,
-        onTap: () {
-          if (_dayungUnitId == null) return;
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) =>
-                  TreasurerOverallReportsPage(dayungUnitId: _dayungUnitId!),
-            ),
-          );
-        },
-      ),
+      // _buildModernActionCard(
+      //   icon: Icons.assessment_rounded,
+      //   title: 'Overall Reports',
+      //   color: colors.primary,
+      //   onTap: () {
+      //     if (_dayungUnitId == null) return;
+      //     Navigator.push(
+      //       context,
+      //       MaterialPageRoute(
+      //         builder: (_) =>
+      //             TreasurerOverallReportsPage(dayungUnitId: _dayungUnitId!),
+      //       ),
+      //     );
+      //   },
+      // ),
       _buildModernActionCard(
         icon: Icons.analytics_rounded,
         title: 'Reports',
@@ -2362,6 +2363,7 @@ class _TreasurerDashboardPageState extends State<TreasurerDashboardPage> {
         icon: Icons.groups_rounded,
         onTap: _openActiveMembersPage,
       ),
+      /* Temporarily hidden.
       _buildStatCard(
         title: 'Removed / Inactive',
         value: _loading ? '—' : '$_removedMembers',
@@ -2369,6 +2371,7 @@ class _TreasurerDashboardPageState extends State<TreasurerDashboardPage> {
         icon: Icons.person_off_rounded,
         onTap: () => _openNamesOnlyMembersPage('Removed Members', ['removed']),
       ),
+      */
     ];
 
     return Container(

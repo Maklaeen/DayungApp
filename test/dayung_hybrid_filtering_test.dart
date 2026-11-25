@@ -11,40 +11,52 @@ void main() {
     });
 
     test('matches exact contribution amounts to inclusive ranges', () {
-      expect(isAmountInRange('100', '50-100'), isTrue);
-      expect(isAmountInRange(100, '100-150'), isTrue);
-      expect(isAmountInRange('150', '100-150'), isTrue);
-      expect(isAmountInRange(150.01, '100-150'), isFalse);
+      expect(isAmountInRange('99', '50-99'), isTrue);
+      expect(isAmountInRange(100, '100-149'), isTrue);
+      expect(isAmountInRange('149', '100-149'), isTrue);
+      expect(isAmountInRange(149.01, '100-149'), isFalse);
       expect(isAmountInRange('400', '400 plus'), isTrue);
       expect(isAmountInRange(500, '400 plus'), isTrue);
       expect(isAmountInRange(399.99, '400 plus'), isFalse);
-      expect(isAmountInRange(null, '100-150'), isFalse);
-      expect(isAmountInRange('invalid', '100-150'), isFalse);
+      expect(isAmountInRange(null, '100-149'), isFalse);
+      expect(isAmountInRange('invalid', '100-149'), isFalse);
     });
 
     test('matches exact membership amounts to inclusive ranges', () {
-      expect(isAmountInRange('50', '50-100'), isTrue);
-      expect(isAmountInRange(100, '100-150'), isTrue);
-      expect(isAmountInRange('150', '100-150'), isTrue);
-      expect(isAmountInRange(150.01, '100-150'), isFalse);
+      expect(isAmountInRange('50', '50-99'), isTrue);
+      expect(isAmountInRange(100, '100-149'), isTrue);
+      expect(isAmountInRange('149', '100-149'), isTrue);
+      expect(isAmountInRange(149.01, '100-149'), isFalse);
       expect(isAmountInRange('400', '400 plus'), isTrue);
     });
 
-    test('builds the 37-dimension pgvector query in database column order', () {
+    test('normalizes saved legacy fee ranges to the updated labels', () {
+      expect(normalizeDayungFeeRange('50-100'), '50-99');
+      expect(normalizeDayungFeeRange('100-150'), '100-149');
+      expect(normalizeDayungFeeRange('300-350'), '300-399');
+      expect(normalizeDayungFeeRange('400 PLUS'), '400 plus');
+      expect(normalizeDayungFeeRange('unknown'), isNull);
+
+      final vector = generateDayungPreferenceVector({
+        'contribution_amount': '50-100',
+      });
+      expect(vector[6], 1.0);
+    });
+
+    test('builds the 36-dimension pgvector query in database column order', () {
       const preferences = DayungPreferencesData(
         meetingFrequency: 'Weekly',
-        contributionAmount: '100-150',
+        contributionAmount: '100-149',
         paymentMethod: 'Cash',
         serviceTags: {'Prayer Support': true},
       );
       final vector = DayungRecommendationService.preferenceVector(preferences);
 
-      expect(vector, hasLength(37));
+      expect(vector, hasLength(36));
       expect(vector[0], 1.0);
       expect(vector[3], 1.0);
       expect(vector[7], 1.0);
-      expect(vector[27], 0.0);
-      expect(vector[36], 1.0);
+      expect(vector[35], 1.0);
       expect(
         preferences.toUpsertPayload('user-id').containsKey('open_for_all'),
         isFalse,
@@ -52,6 +64,18 @@ void main() {
       expect(
         DayungRecommendationService.serializePreferenceVector(vector),
         startsWith('[1.0,0.0,0.0,1.0'),
+      );
+    });
+
+    test('formats service preferences without an Open for All dimension', () {
+      final vector = List<double>.filled(36, 0.0)..[27] = 1.0;
+
+      final formatted = formatDayungPreferenceVector(vector);
+
+      expect(formatted, isNot(contains('Open for All')));
+      expect(
+        formatted,
+        contains('Preferred Support Services: [1, 0, 0, 0, 0, 0, 0, 0, 0]'),
       );
     });
 
@@ -78,9 +102,9 @@ void main() {
       expect(scoreC.finalScore, closeTo(0.649518, 1e-5));
     });
 
-    test('scores 37-position vectors with the configured feature weight', () {
-      final userVector = List<double>.filled(37, 0.0)..[0] = 1.0;
-      final unitVector = List<double>.filled(37, 0.0)
+    test('scores 36-position vectors with the configured feature weight', () {
+      final userVector = List<double>.filled(36, 0.0)..[0] = 1.0;
+      final unitVector = List<double>.filled(36, 0.0)
         ..[0] = 1.0
         ..[1] = 1.0;
 
@@ -99,8 +123,8 @@ void main() {
         final preferences = <String, dynamic>{
           'meeting_frequency': 'Weekly',
           'payment_method': 'Cash',
-          'contribution_amount': '100-150',
-          'membership_payment': '200-250',
+          'contribution_amount': '100-149',
+          'membership_payment': '200-249',
           'penalty_payment': '400 plus',
           'prayer_support': true,
         };
@@ -110,19 +134,20 @@ void main() {
           'exactamountforcollection': 125,
           'exactamountformembership': 225,
           'exactpenaltypayment': 450,
+          'open_for_all': true,
           'prayer_support': true,
         };
 
         final userVector = generateDayungPreferenceVector(preferences);
         final unitVector = buildDayungRuleVector(rule);
 
-        expect(userVector, hasLength(37));
-        expect(unitVector, hasLength(37));
+        expect(userVector, hasLength(36));
+        expect(unitVector, hasLength(36));
         expect(unitVector, userVector);
         expect(userVector[0], 1.0);
         expect(unitVector[0], 1.0);
-        expect(userVector[36], 1.0);
-        expect(unitVector[36], 1.0);
+        expect(userVector[35], 1.0);
+        expect(unitVector[35], 1.0);
         expect(countDayungPreferences(preferences), 6);
         expect(
           hasEnoughRecommendationPreferences(

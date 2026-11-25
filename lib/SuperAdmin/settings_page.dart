@@ -21,7 +21,7 @@ class _SuperAdminSettingsPageState extends State<SuperAdminSettingsPage> {
   bool _allowSmsBroadcast = false;
   bool _forceOnCreate = true;
   bool _forceOnReset = true;
-  bool _twilioConfigured = false;
+  bool _semaphoreConfigured = false;
 
   @override
   void initState() {
@@ -49,7 +49,7 @@ class _SuperAdminSettingsPageState extends State<SuperAdminSettingsPage> {
         _allowSmsBroadcast = settings['allow_sms_broadcast'] == true;
         _forceOnCreate = settings['force_password_change_on_create'] != false;
         _forceOnReset = settings['force_password_change_on_reset'] != false;
-        _twilioConfigured = result['twilio_configured'] == true;
+        _semaphoreConfigured = result['semaphore_configured'] == true;
         _messageController.text =
             settings['maintenance_message']?.toString() ?? '';
       });
@@ -78,7 +78,7 @@ class _SuperAdminSettingsPageState extends State<SuperAdminSettingsPage> {
 
       if (!mounted) return;
       setState(() {
-        _twilioConfigured = result['twilio_configured'] == true;
+        _semaphoreConfigured = result['semaphore_configured'] == true;
       });
       ScaffoldMessenger.of(
         context,
@@ -182,23 +182,24 @@ class _SuperAdminSettingsPageState extends State<SuperAdminSettingsPage> {
     final broadcastPanel = _Panel(
       title: 'Broadcast Delivery',
       subtitle:
-          'Turn on SMS only when the server is connected to Twilio and you are ready to pay for messages.',
+          'Turn on SMS only when the server is connected to Semaphore and you are ready to pay for messages.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: (_twilioConfigured ? kSuperAdminAccent : kSuperAdminWarn)
-                  .withValues(alpha: 0.12),
+              color:
+                  (_semaphoreConfigured ? kSuperAdminAccent : kSuperAdminWarn)
+                      .withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(14),
             ),
             child: Text(
-              _twilioConfigured
-                  ? 'Twilio server integration is ready.'
-                  : 'Twilio is not configured on the server.',
+              _semaphoreConfigured
+                  ? 'Semaphore server integration is ready.'
+                  : 'Semaphore is not configured on the server.',
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: _twilioConfigured ? colors.secondary : colors.error,
+                color: _semaphoreConfigured ? colors.secondary : colors.error,
                 fontWeight: FontWeight.w700,
               ),
             ),

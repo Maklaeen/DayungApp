@@ -56,7 +56,7 @@ class _DayungProfilePageState extends State<DayungProfilePage> {
           .eq('id', unitId)
           .maybeSingle();
 
-      // 3) Fetch approved members by applications join (NOT users.dayung_unit_id)
+      // 3) Fetch approved members by applications join.
       final m = await supabase
           .from('applications')
           .select('user:users(id, full_name, email, role, profile_url)')

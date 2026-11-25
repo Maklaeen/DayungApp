@@ -285,19 +285,13 @@ class _DayungSettingsPageState extends State<DayungSettingsPage> {
     if (!mounted) return;
     var didChange = false;
     if (selected != null && selected is Map<String, dynamic>) {
-      final supabase = Supabase.instance.client;
-      final user = supabase.auth.currentUser;
+      final user = Supabase.instance.client.auth.currentUser;
       if (user != null && selected['id'] != null) {
         setState(() {
           _changingDayung = true;
           _changeDayungSuccess = false;
         });
         try {
-          await supabase
-              .from('users')
-              .update({'dayung_unit_id': selected['id']})
-              .eq('id', user.id);
-
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString(
             'selectedDayungUnit',
@@ -332,10 +326,10 @@ class _DayungSettingsPageState extends State<DayungSettingsPage> {
             ),
           );
           didChange = true;
-        } on PostgrestException catch (e) {
+        } catch (error) {
           if (!mounted) return;
           messenger.showSnackBar(
-            SnackBar(content: Text('Failed to set Dayung: ${e.message}')),
+            SnackBar(content: Text('Failed to set Dayung: $error')),
           );
         } finally {
           if (mounted) {

@@ -209,7 +209,7 @@ async function insertAuditLog(
 async function getPublicUserById(adminClient: any, userId: string) {
   const { data, error } = await adminClient
     .from('users')
-    .select('id, full_name, email, role, is_deceased')
+    .select('id, full_name, email, role')
     .eq('id', userId)
     .maybeSingle();
 
@@ -282,7 +282,7 @@ async function buildReportsModel(adminClient: any) {
   const [authUsers, publicUsersRes, applicationsRes, unitsRes, collectorsRes, paymentsRes, notificationsRes, auditLogsRes] =
     await Promise.all([
       getAllAuthUsers(adminClient),
-      adminClient.from('users').select('id, role, is_deceased, created_at'),
+      adminClient.from('users').select('id, role, created_at'),
       adminClient.from('applications').select('user_id, dayung_unit_id, status, approved_at'),
       adminClient.from('dayung_units').select('id, name, president_id, secretary_id, treasurer_id'),
       adminClient.from('dayung_collectors').select('user_id, dayung_unit_id'),
@@ -342,9 +342,8 @@ async function buildReportsModel(adminClient: any) {
     generated_at: new Date().toISOString(),
     summary: {
       total_users: publicUsers.length,
-      active_users: publicUsers.filter((user: any) => !disabledIds.has(user.id) && user.is_deceased !== true).length,
+      active_users: publicUsers.filter((user: any) => !disabledIds.has(user.id)).length,
       disabled_users: publicUsers.filter((user: any) => disabledIds.has(user.id)).length,
-      deceased_users: publicUsers.filter((user: any) => user.is_deceased === true).length,
       superadmins: publicUsers.filter((user: any) => user.role === 'superadmin').length,
       officers: officerIds.size,
       approved_members: approvedMemberIds.size,
@@ -436,7 +435,7 @@ async function resolveBroadcastRecipients(
 ) {
   const [authUsers, publicUsersRes, approvedAppsRes, unitsRes, collectorsRes] = await Promise.all([
     getAllAuthUsers(adminClient),
-    adminClient.from('users').select('id, full_name, email, role, mobile_number, is_deceased'),
+    adminClient.from('users').select('id, full_name, email, role, mobile_number'),
     adminClient.from('applications').select('user_id, dayung_unit_id, status').eq('status', 'approved'),
     adminClient.from('dayung_units').select('id, president_id, secretary_id, treasurer_id'),
     adminClient.from('dayung_collectors').select('user_id, dayung_unit_id'),
@@ -513,7 +512,6 @@ async function resolveBroadcastRecipients(
   const recipients = [...recipientIds]
     .map((id) => publicUserById.get(id))
     .filter(Boolean)
-    .filter((user: any) => user.is_deceased !== true)
     .filter((user: any) => (audience === 'inactive' ? true : !disabledIds.has(user.id)));
 
   return { recipients, audienceLabel };
@@ -597,7 +595,7 @@ Deno.serve(async (req) => {
         const authUsers = await getAllAuthUsers(adminClient);
         const { data, error } = await adminClient
           .from('users')
-          .select('id, full_name, email, role, is_deceased')
+          .select('id, full_name, email, role')
           .order('full_name', { ascending: true });
 
         if (error) {
@@ -680,7 +678,6 @@ Deno.serve(async (req) => {
             full_name: fullName,
             email,
             role: requestedRole,
-            is_deceased: false,
           });
 
           if (insertUserError) {
@@ -700,7 +697,6 @@ Deno.serve(async (req) => {
               full_name: fullName,
               email,
               role: requestedRole,
-              is_deceased: false,
             },
             requires_password_change: systemState.force_password_change_on_create === true,
           });

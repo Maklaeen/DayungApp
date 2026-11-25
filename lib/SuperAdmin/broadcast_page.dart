@@ -19,7 +19,7 @@ class _SuperAdminBroadcastPageState extends State<SuperAdminBroadcastPage> {
   bool _loading = true;
   bool _sending = false;
   bool _smsAllowed = false;
-  bool _twilioConfigured = false;
+  bool _semaphoreConfigured = false;
   bool _sendSms = false;
   String _audience = 'all_active';
   int? _selectedUnitId;
@@ -58,7 +58,7 @@ class _SuperAdminBroadcastPageState extends State<SuperAdminBroadcastPage> {
       if (!mounted) return;
       setState(() {
         _smsAllowed = settings['settings']?['allow_sms_broadcast'] == true;
-        _twilioConfigured = settings['twilio_configured'] == true;
+        _semaphoreConfigured = settings['semaphore_configured'] == true;
         _units = List<Map<String, dynamic>>.from(units);
       });
     } catch (error) {
@@ -147,7 +147,7 @@ class _SuperAdminBroadcastPageState extends State<SuperAdminBroadcastPage> {
                     children: [
                       _BroadcastHero(
                         smsAllowed: _smsAllowed,
-                        twilioConfigured: _twilioConfigured,
+                        semaphoreConfigured: _semaphoreConfigured,
                       ),
                       const SizedBox(height: 18),
                       Container(
@@ -273,7 +273,8 @@ class _SuperAdminBroadcastPageState extends State<SuperAdminBroadcastPage> {
                               SwitchListTile.adaptive(
                                 contentPadding: EdgeInsets.zero,
                                 value: _sendSms,
-                                onChanged: (!_smsAllowed || !_twilioConfigured)
+                                onChanged:
+                                    (!_smsAllowed || !_semaphoreConfigured)
                                     ? null
                                     : (value) =>
                                           setState(() => _sendSms = value),
@@ -288,8 +289,8 @@ class _SuperAdminBroadcastPageState extends State<SuperAdminBroadcastPage> {
                                 subtitle: Text(
                                   !_smsAllowed
                                       ? 'Enable SMS broadcast in System Settings first.'
-                                      : !_twilioConfigured
-                                      ? 'Twilio is not configured on the server yet.'
+                                      : !_semaphoreConfigured
+                                      ? 'Semaphore is not configured on the server yet.'
                                       : 'Recipients with saved mobile numbers will also receive a text message.',
                                   style: const TextStyle(
                                     color: kSuperAdminMuted,
@@ -374,11 +375,11 @@ class _SuperAdminBroadcastPageState extends State<SuperAdminBroadcastPage> {
 
 class _BroadcastHero extends StatelessWidget {
   final bool smsAllowed;
-  final bool twilioConfigured;
+  final bool semaphoreConfigured;
 
   const _BroadcastHero({
     required this.smsAllowed,
-    required this.twilioConfigured,
+    required this.semaphoreConfigured,
   });
 
   @override
@@ -439,7 +440,9 @@ class _BroadcastHero extends StatelessWidget {
                 icon: Icons.sms_outlined,
               ),
               _HeroChip(
-                label: twilioConfigured ? 'Twilio ready' : 'Twilio missing',
+                label: semaphoreConfigured
+                    ? 'Semaphore ready'
+                    : 'Semaphore missing',
                 icon: Icons.settings_ethernet_rounded,
               ),
               const _HeroChip(

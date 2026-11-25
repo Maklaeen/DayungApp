@@ -238,7 +238,7 @@ class _CreateDeathNoticePageState extends State<CreateDeathNoticePage> {
             ? Future.value(<Map<String, dynamic>>[])
             : supabase
                   .from('users')
-                  .select('id, full_name, dob, is_deceased, date_of_death')
+                  .select('id, full_name, dob, date_of_death')
                   .inFilter('id', userIds)
                   .timeout(const Duration(seconds: 8)),
         benIds.isEmpty
@@ -845,7 +845,7 @@ class _CreateDeathNoticePageState extends State<CreateDeathNoticePage> {
         final uId = claim['user_id'];
         await supabase
             .from('users')
-            .update({'is_deceased': true, 'date_of_death': _dateOnly(dod)})
+            .update({'date_of_death': _dateOnly(dod)})
             .eq('id', uId);
 
         final notice = await supabase

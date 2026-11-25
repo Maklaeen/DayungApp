@@ -475,9 +475,7 @@ List<Map<String, dynamic>> _buildMonthSeries(
 
 Future<Map<String, dynamic>> _buildReportsModel() async {
   final sb = Supabase.instance.client;
-  final users = await sb
-      .from('users')
-      .select('id, role, is_deceased, created_at');
+  final users = await sb.from('users').select('id, role, created_at');
   final applications = await sb
       .from('applications')
       .select('user_id, dayung_unit_id, status, approved_at');
@@ -539,13 +537,8 @@ Future<Map<String, dynamic>> _buildReportsModel() async {
     'generated_at': DateTime.now().toUtc().toIso8601String(),
     'summary': {
       'total_users': userRows.length,
-      'active_users': userRows
-          .where((user) => user['is_deceased'] != true)
-          .length,
+      'active_users': userRows.length,
       'disabled_users': 0,
-      'deceased_users': userRows
-          .where((user) => user['is_deceased'] == true)
-          .length,
       'superadmins': userRows
           .where((user) => user['role'] == 'superadmin')
           .length,
@@ -654,9 +647,7 @@ Future<Map<String, dynamic>> _resolveBroadcastRecipients(
 ) async {
   final sb = Supabase.instance.client;
   final users = List<Map<String, dynamic>>.from(
-    await sb
-        .from('users')
-        .select('id, full_name, email, role, mobile_number, is_deceased'),
+    await sb.from('users').select('id, full_name, email, role, mobile_number'),
   );
   final approvedApps = List<Map<String, dynamic>>.from(
     await sb
@@ -741,7 +732,6 @@ Future<Map<String, dynamic>> _resolveBroadcastRecipients(
   }
 
   final recipients = users
-      .where((user) => user['is_deceased'] != true)
       .where((user) => recipientIds.contains('${user['id']}'))
       .toList();
 
@@ -762,13 +752,13 @@ Future<Map<String, dynamic>> _handleLocalGet(String path) async {
     case '/superadmin/settings':
       return {
         'settings': await _loadSystemSettings(),
-        'twilio_configured': false,
+        'semaphore_configured': false,
       };
     case '/superadmin/users':
       final users = List<Map<String, dynamic>>.from(
         await sb
             .from('users')
-            .select('id, full_name, email, role, is_deceased, created_at')
+            .select('id, full_name, email, role, created_at')
             .order('full_name'),
       );
       final appRows = List<Map<String, dynamic>>.from(
@@ -907,7 +897,7 @@ Future<Map<String, dynamic>> _handleLocalPost(
       return {
         'success': true,
         'settings': nextState,
-        'twilio_configured': false,
+        'semaphore_configured': false,
       };
     case '/superadmin/assign-unit-role':
       final unitId = body['dayung_unit_id'];
@@ -1027,7 +1017,7 @@ Future<Map<String, dynamic>> _handleLocalPost(
       }
       if (sendSms) {
         throw Exception(
-          'SMS sending still requires a Supabase Edge Function because Twilio secrets must stay server-side.',
+          'SMS sending requires the authenticated backend so Semaphore credentials stay server-side.',
         );
       }
       if (settings['allow_sms_broadcast'] != true) {

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:capstone_app/utils/dayung_service_tags.dart';
+import 'package:capstone_app/utils/dayung_similarity.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class DayungPreferencesData {
@@ -94,7 +95,7 @@ class DayungPreferencesData {
 }
 
 class DayungRecommendationService {
-  static const int preferenceVectorDimensions = 37;
+  static const int preferenceVectorDimensions = 36;
   static const double similarityThreshold = 0.3;
   static const double maxDistanceKm = 6.0;
 
@@ -261,8 +262,6 @@ class DayungRecommendationService {
           'Membership ${data['membership_payment']}',
         if ((data['payment_method'] ?? '').toString().isNotEmpty)
           '${data['payment_method']}',
-        if ((data['open_for_all'] ?? '').toString().toLowerCase() == 'yes')
-          'Open for all',
         ...dayungServiceTagLabels.where((label) {
           final column = dayungServiceTagColumns[label]!;
           return data[column] == true;
@@ -282,7 +281,6 @@ class DayungRecommendationService {
         'collection_fee_range': data['collection_fee_range'],
         'membership_payment': data['membership_payment'],
         'payment_method': data['payment_method'],
-        'open_for_all': data['open_for_all'],
         '__score': (data['__score'] as num?)?.toDouble() ?? 0.0,
         '__km': km,
         '__withinRadius': withinRadius,
@@ -299,19 +297,20 @@ class DayungRecommendationService {
 
   static List<double> preferenceVector(DayungPreferencesData prefs) {
     const feeRanges = [
-      '50-100',
-      '100-150',
-      '150-200',
-      '200-250',
-      '250-300',
-      '300-350',
+      '50-99',
+      '100-149',
+      '150-199',
+      '200-249',
+      '250-299',
+      '300-399',
       '400 plus',
     ];
 
     List<double> bucket(String? selected) {
       final out = List<double>.filled(feeRanges.length, 0.0);
+      final normalizedRange = normalizeDayungFeeRange(selected);
       for (int index = 0; index < feeRanges.length; index++) {
-        if (selected == feeRanges[index]) out[index] = 1.0;
+        if (normalizedRange == feeRanges[index]) out[index] = 1.0;
       }
       return out;
     }
@@ -330,7 +329,6 @@ class DayungRecommendationService {
       ...bucket(prefs.contributionAmount),
       ...bucket(prefs.membershipPayment),
       ...bucket(prefs.penaltyPayment),
-      0.0,
       ...serviceTags,
     ];
   }

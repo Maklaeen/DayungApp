@@ -86,7 +86,7 @@ class _OfficialPaymentPageState extends State<OfficialPaymentPage> {
 
       final res = await sb
           .from('payments')
-          .select('id, amount, status, created_at, paid_at')
+          .select('id, qr_id, amount, status, created_at, paid_at')
           .eq('user_id', uid)
           .eq('dayung_unit_id', widget.dayungUnitId)
           .eq('status', 'pending')
@@ -158,27 +158,32 @@ class _OfficialPaymentPageState extends State<OfficialPaymentPage> {
   Future<Map<String, List<Map<String, dynamic>>>> _loadGcashUploads(
     List<Map<String, dynamic>> rows,
   ) async {
-    final paymentIds = rows
-        .map((row) => (row['id'] ?? '').toString())
-        .where((value) => value.isNotEmpty)
-        .toList();
+    final paymentIdByQrId = <String, String>{};
+    for (final row in rows) {
+      final paymentId = (row['id'] ?? '').toString();
+      final qrId = (row['qr_id'] ?? '').toString();
+      if (paymentId.isNotEmpty && qrId.isNotEmpty) {
+        paymentIdByQrId[qrId] = paymentId;
+      }
+    }
 
-    if (paymentIds.isEmpty) return {};
+    if (paymentIdByQrId.isEmpty) return {};
 
     try {
       final response = await sb
           .from('gcash_qr_codes')
           .select(
-            'id, set_amount_id, image_url, refno, created_at, amount, userdeceased, uploaded_by, type',
+            'gcashcodesID, image_url, refno, created_at, amount, userdeceased, uploaded_by, type',
           )
-          .inFilter('set_amount_id', paymentIds)
+          .inFilter('gcashcodesID', paymentIdByQrId.keys.toList())
           .order('created_at', ascending: false);
 
       final uploads = List<Map<String, dynamic>>.from(response);
       final grouped = <String, List<Map<String, dynamic>>>{};
       for (final upload in uploads) {
-        final key = (upload['set_amount_id'] ?? '').toString();
-        if (key.isEmpty) continue;
+        final qrId = (upload['gcashcodesID'] ?? '').toString();
+        final key = paymentIdByQrId[qrId];
+        if (key == null) continue;
         grouped.putIfAbsent(key, () => []).add(upload);
       }
       return grouped;
@@ -505,20 +510,27 @@ class _OfficialPaymentPageState extends State<OfficialPaymentPage> {
         return;
       }
 
-      await sb.from('gcash_qr_codes').insert({
-        'set_amount_id': paymentId,
-        'userdeceased': paymentRow['userdeceased'],
-        'amount': amount,
-        'image_url': fileName,
-        'uploaded_by': sb.auth.currentUser?.id,
-        'type': 'for_membership',
-        'created_at': DateTime.now().toIso8601String().substring(0, 19),
-        'dayung_unit_id': widget.dayungUnitId,
-        'refno': refNo,
-      });
+      final receipt = await sb
+          .from('gcash_qr_codes')
+          .insert({
+            'userdeceased': paymentRow['userdeceased'],
+            'amount': amount,
+            'image_url': fileName,
+            'uploaded_by': sb.auth.currentUser?.id,
+            'type': 'for_membership',
+            'created_at': DateTime.now().toIso8601String().substring(0, 19),
+            'dayung_unit_id': widget.dayungUnitId,
+            'refno': refNo,
+          })
+          .select('gcashcodesID')
+          .single();
 
       if (!mounted) return;
-      await _markPaymentAsGCashPending(paymentRow['id'], refNo);
+      await _markPaymentAsGCashPending(
+        paymentId,
+        refNo,
+        receipt['gcashcodesID'],
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -551,11 +563,19 @@ class _OfficialPaymentPageState extends State<OfficialPaymentPage> {
     }
   }
 
-  Future<void> _markPaymentAsGCashPending(dynamic paymentId, String ref) async {
+  Future<void> _markPaymentAsGCashPending(
+    dynamic paymentId,
+    String ref,
+    dynamic qrId,
+  ) async {
     try {
       await sb
           .from('payments')
-          .update({'status': 'pending_verification', 'gcash_ref': ref})
+          .update({
+            'status': 'pending_verification',
+            'gcash_ref': ref,
+            'qr_id': qrId,
+          })
           .eq('id', paymentId);
 
       if (!mounted) return;

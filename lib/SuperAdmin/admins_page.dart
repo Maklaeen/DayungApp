@@ -62,7 +62,7 @@ class _SuperAdminAdminsPageState extends State<SuperAdminAdminsPage> {
       final approvedUsers = List<Map<String, dynamic>>.from(
         await sb
             .from('users')
-            .select('id, full_name, email, role, is_deceased')
+            .select('id, full_name, email, role')
             .filter('id', 'in', approvedUserIds.toList()),
       );
       for (final user in approvedUsers) {
@@ -75,8 +75,7 @@ class _SuperAdminAdminsPageState extends State<SuperAdminAdminsPage> {
 
     final users = await sb
         .from('users')
-        .select('id, full_name, email, role, is_deceased')
-        .eq('is_deceased', false)
+        .select('id, full_name, email, role')
         .order('full_name');
 
     final selectableUsers = List<Map<String, dynamic>>.from(
@@ -99,7 +98,6 @@ class _SuperAdminAdminsPageState extends State<SuperAdminAdminsPage> {
       if (unitId == null || userId == null) continue;
       final userMap = approvedUsersById[userId];
       if (userMap == null) continue;
-      if (userMap['is_deceased'] == true) continue;
       applicantsByUnit.putIfAbsent(unitId, () => []);
       if (!applicantsByUnit[unitId]!.any((u) => u['id'] == userMap['id'])) {
         applicantsByUnit[unitId]!.add(userMap);

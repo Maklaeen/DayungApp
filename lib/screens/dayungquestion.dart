@@ -87,13 +87,12 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
 
   // Ang mosunod nga function nag-encode sa user preferences ngadto sa binary vector.
   // Gigamit kini para sa cosine similarity matching sa Dayung units.
-  /* 27 user preference positions, then the rule-only open_for_all slot
-3 for meeting frequency
+  /* 3 for meeting frequency
 3 for payment method
 7 for registration fee
 7 for membership payment
 7 for penalty payment
-  followed by service tag positions*/
+9 service tag positions*/
 
   List<double> _generatePreferenceVector() {
     return generateDayungPreferenceVector({
@@ -289,9 +288,13 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
       if (resp != null && mounted) {
         setState(() {
           meeting_frequency = resp['meeting_frequency'] as String?;
-          contribution_amount = resp['contribution_amount'] as String?;
-          membership_payment = resp['membership_payment'] as String?;
-          penalty_payment = resp['penalty_payment'] as String?;
+          contribution_amount = normalizeDayungFeeRange(
+            resp['contribution_amount'],
+          );
+          membership_payment = normalizeDayungFeeRange(
+            resp['membership_payment'],
+          );
+          penalty_payment = normalizeDayungFeeRange(resp['penalty_payment']);
           payment_method = resp['payment_method'] as String?;
           penalty_policy = resp['penalty_policy'] as String?;
 
@@ -529,6 +532,9 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
         ...Map<String, dynamic>.from(unit as Map),
         '__unitVector': unitVector,
         '__cosineSimilarity': hybrid.cosineSimilarity,
+        '__dotProduct': hybrid.dotProduct,
+        '__userMagnitude': hybrid.userMagnitude,
+        '__unitMagnitude': hybrid.unitMagnitude,
         '__attributeMatchBoost': hybrid.attributeMatchBoost,
         '__hybridScore': hybrid.finalScore,
         '__matchPercentage': matchPercentage,
@@ -637,7 +643,8 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
       '${userLng?.toStringAsFixed(6) ?? 'Not set'}',
     );
     debugPrint(
-      'DEBUG: User Preference Vector len=${userVector.length}: $userVector',
+      'DEBUG: User Preference Vector len=${userVector.length}\n'
+      '${formatDayungPreferenceVector(userVector)}',
     );
     debugPrint(
       'Selected preferences: $selectedPreferenceCount/'
@@ -649,12 +656,36 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
       final unitVector =
           unit['__unitVector'] as List<double>? ?? const <double>[];
       final cosine = (unit['__cosineSimilarity'] as num?)?.toDouble() ?? 0.0;
+      final dotProduct = (unit['__dotProduct'] as num?)?.toDouble() ?? 0.0;
+      final userMagnitude =
+          (unit['__userMagnitude'] as num?)?.toDouble() ?? 0.0;
+      final unitMagnitude =
+          (unit['__unitMagnitude'] as num?)?.toDouble() ?? 0.0;
+      final cosineTerms = userVector.length == unitVector.length
+          ? List.generate(
+              userVector.length,
+              (index) =>
+                  '(${userVector[index].toStringAsFixed(0)}x'
+                  '${unitVector[index].toStringAsFixed(0)})',
+            ).join(' + ')
+          : 'Unavailable (vector lengths differ)';
       final matched = unit['__matchedSelectedCount'] ?? 0;
       final selected = unit['__selectedCount'] ?? 0;
       final attribute =
           (unit['__attributeMatchBoost'] as num?)?.toDouble() ?? 1.0;
       final score = (unit['__hybridScore'] as num?)?.toDouble() ?? 0.0;
-      debugPrint('DEBUG: Unit ID:${unitId(unit)} Vector: $unitVector');
+      debugPrint(
+        '\n DEBUG: Unit ID:${unitId(unit)} Vector:\n'
+        '${formatDayungPreferenceVector(unitVector)}',
+      );
+      debugPrint(
+        'Cosine calculation: $cosineTerms = '
+        '${dotProduct.toStringAsFixed(3)}; '
+        'Cosine = ${dotProduct.toStringAsFixed(3)} / '
+        '(${userMagnitude.toStringAsFixed(3)} x '
+        '${unitMagnitude.toStringAsFixed(3)}) = '
+        '${cosine.toStringAsFixed(3)}',
+      );
       debugPrint(
         'Cosine=${cosine.toStringAsFixed(3)}, '
         'Matched=$matched/$selected, '
@@ -767,12 +798,12 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
                       description:
                           'The amount collected from members to provide financial assistance to the family of a deceased member.',
                       items: [
-                        '50-100',
-                        '100-150',
-                        '150-200',
-                        '200-250',
-                        '250-300',
-                        '300-350',
+                        '50-99',
+                        '100-149',
+                        '150-199',
+                        '200-249',
+                        '250-299',
+                        '300-399',
                         '400 plus',
                       ],
                       value: contribution_amount,
@@ -784,12 +815,12 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
                       description:
                           'The payment required for new applicants to become members of the Dayung',
                       items: [
-                        '50-100',
-                        '100-150',
-                        '150-200',
-                        '200-250',
-                        '250-300',
-                        '300-350',
+                        '50-99',
+                        '100-149',
+                        '150-199',
+                        '200-249',
+                        '250-299',
+                        '300-399',
                         '400 plus',
                       ],
                       value: membership_payment,
@@ -801,12 +832,12 @@ class _QuestionnaireScreenState extends State<QuestionnaireScreen> {
                       description:
                           'The additional amount a member must pay for late contributions or delayed payments.',
                       items: [
-                        '50-100',
-                        '100-150',
-                        '150-200',
-                        '200-250',
-                        '250-300',
-                        '300-350',
+                        '50-99',
+                        '100-149',
+                        '150-199',
+                        '200-249',
+                        '250-299',
+                        '300-399',
                         '400 plus',
                       ],
                       value: penalty_payment,
@@ -1186,7 +1217,7 @@ Widget _buildDropdown({
   return Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
     child: DropdownButtonFormField<String>(
-      initialValue: value,
+      initialValue: items.contains(value) ? value : null,
       hint: Text('Select $label'),
       decoration: InputDecoration(
         labelText: label,

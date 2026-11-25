@@ -32,12 +32,12 @@ class DayungQuestionnairePreferencesForm extends StatelessWidget {
   final void Function(String label, bool selected) onServiceTagChanged;
 
   static const _feeRanges = [
-    '50-100',
-    '100-150',
-    '150-200',
-    '200-250',
-    '250-300',
-    '300-350',
+    '50-99',
+    '100-149',
+    '150-199',
+    '200-249',
+    '250-299',
+    '300-399',
     '400 plus',
   ];
 

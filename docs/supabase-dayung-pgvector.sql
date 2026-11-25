@@ -23,7 +23,7 @@ alter table public.user_preferences
   add column if not exists prayer_support boolean default false;
 
 alter table public.dayung_rules
-  add column if not exists preference_vector extensions.vector(37);
+  add column if not exists preference_vector extensions.vector(36);
 
 create or replace function public.dayung_rule_preference_vector(
   p_meeting_frequency text,
@@ -31,7 +31,6 @@ create or replace function public.dayung_rule_preference_vector(
   p_membership_payment text,
   p_penalty_payment text,
   p_payment_method text,
-  p_open_for_all boolean,
   p_transportation_assistance boolean,
   p_chapel_assistance boolean,
   p_before_burial_claim_release boolean,
@@ -42,7 +41,7 @@ create or replace function public.dayung_rule_preference_vector(
   p_wake_preparation_assistance boolean,
   p_prayer_support boolean
 )
-returns extensions.vector(37)
+returns extensions.vector(36)
 language sql
 immutable
 set search_path = public, extensions
@@ -76,7 +75,6 @@ as $$
       case when lower(trim(coalesce(p_penalty_payment, ''))) = '250-300' then '1' else '0' end,
       case when lower(trim(coalesce(p_penalty_payment, ''))) = '300-350' then '1' else '0' end,
       case when lower(trim(coalesce(p_penalty_payment, ''))) = '400 plus' then '1' else '0' end,
-      case when coalesce(p_open_for_all, false) then '1' else '0' end,
       case when coalesce(p_transportation_assistance, false) then '1' else '0' end,
       case when coalesce(p_chapel_assistance, false) then '1' else '0' end,
       case when coalesce(p_before_burial_claim_release, false) then '1' else '0' end,
@@ -86,7 +84,7 @@ as $$
       case when coalesce(p_barangay_residents_only, false) then '1' else '0' end,
       case when coalesce(p_wake_preparation_assistance, false) then '1' else '0' end,
       case when coalesce(p_prayer_support, false) then '1' else '0' end
-    ], ',') || ']')::extensions.vector(37);
+    ], ',') || ']')::extensions.vector(36);
 $$;
 
 create or replace function public.set_dayung_rule_preference_vector()
@@ -101,7 +99,6 @@ begin
     new.membership_payment::text,
     new.penalty_payment::text,
     new.payment_method::text,
-    new.open_for_all,
     new.transportation_assistance,
     new.chapel_assistance,
     new.before_burial_claim_release,
@@ -124,7 +121,6 @@ before insert or update of
   membership_payment,
   penalty_payment,
   payment_method,
-  open_for_all,
   transportation_assistance,
   chapel_assistance,
   before_burial_claim_release,
@@ -145,7 +141,6 @@ set preference_vector = public.dayung_rule_preference_vector(
   rules.membership_payment::text,
   rules.penalty_payment::text,
   rules.payment_method::text,
-  rules.open_for_all,
   rules.transportation_assistance,
   rules.chapel_assistance,
   rules.before_burial_claim_release,
@@ -162,7 +157,7 @@ create index if not exists dayung_rules_preference_vector_hnsw_idx
   using hnsw (preference_vector extensions.vector_cosine_ops);
 
 create or replace function public.match_dayung_units(
-  p_query_vector extensions.vector(37),
+  p_query_vector extensions.vector(36),
   p_selected_count integer,
   p_minimum_score double precision default 0.3,
   p_match_count integer default 1000
@@ -210,7 +205,6 @@ as $$
       'membership_payment', scored.membership_payment,
       'penalty_payment', scored.penalty_payment,
       'payment_method', scored.payment_method,
-      'open_for_all', scored.open_for_all,
       'transportation_assistance', scored.transportation_assistance,
       'chapel_assistance', scored.chapel_assistance,
       'before_burial_claim_release', scored.before_burial_claim_release,
@@ -239,11 +233,11 @@ $$;
 
 revoke all on function public.dayung_rule_preference_vector(
   text, text, text, text, text, boolean, boolean, boolean, boolean,
-  boolean, boolean, boolean, boolean, boolean, boolean
+  boolean, boolean, boolean, boolean, boolean
 ) from public, anon;
 grant execute on function public.dayung_rule_preference_vector(
   text, text, text, text, text, boolean, boolean, boolean, boolean,
-  boolean, boolean, boolean, boolean, boolean, boolean
+  boolean, boolean, boolean, boolean, boolean
 ) to authenticated;
 revoke all on function public.set_dayung_rule_preference_vector() from public, anon, authenticated;
 revoke all on function public.match_dayung_units(

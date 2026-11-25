@@ -1,5 +1,4 @@
 import 'package:capstone_app/shared/collectors_manage_page.dart';
-import 'package:capstone_app/shared/removed_members_page.dart';
 import 'package:capstone_app/shared/active_members_page.dart';
 import 'package:capstone_app/ui/loading/page_skeleton.dart';
 import 'package:capstone_app/utils/theme_surface.dart';
@@ -105,11 +104,22 @@ class _PresSecDashboardOverviewState extends State<PresSecDashboardOverview> {
         .eq('dayung_unit_id', unitId)
         .eq('type', 'membership_payment')
         .eq('status', 'paid');
-    final activeMemberIds = <String>{};
+    final paidMemberIds = <String>{};
     for (final row in List<Map<String, dynamic>>.from(paymentRows)) {
       final id = (row['user_id'] ?? '').toString().trim();
-      if (id.isNotEmpty) activeMemberIds.add(id);
+      if (id.isNotEmpty) paidMemberIds.add(id);
     }
+
+    final inactiveMemberIds = appList
+        .where(
+          (r) =>
+              (r['status'] ?? '').toString().toLowerCase() == 'approved' &&
+              r['isRemovedInDayung'] == true,
+        )
+        .map((r) => (r['user_id'] ?? '').toString().trim())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    final activeMemberIds = paidMemberIds.difference(inactiveMemberIds);
 
     final unitRow = await _sb
         .from('dayung_units')
@@ -117,13 +127,27 @@ class _PresSecDashboardOverviewState extends State<PresSecDashboardOverview> {
         .eq('id', unitId)
         .maybeSingle();
     if (unitRow != null) {
+      final officerIds = <String>{};
       for (final key in ['president_id', 'secretary_id', 'treasurer_id']) {
-        final value = unitRow[key];
-        if (value != null) activeMemberIds.add(value.toString().trim());
+        final id = (unitRow[key] ?? '').toString().trim();
+        if (id.isNotEmpty) officerIds.add(id);
+      }
+
+      final missingOfficerIds = officerIds
+          .difference(paidMemberIds)
+          .difference(inactiveMemberIds);
+      if (missingOfficerIds.isNotEmpty) {
+        final officerRows = await _sb
+            .from('users')
+            .select('id')
+            .inFilter('id', missingOfficerIds.toList());
+        for (final row in List<Map<String, dynamic>>.from(officerRows)) {
+          final id = (row['id'] ?? '').toString().trim();
+          if (id.isNotEmpty) activeMemberIds.add(id);
+        }
       }
     }
-
-    final approvedCount = activeMemberIds.length;
+    final activeCount = activeMemberIds.length;
     int deceasedCount = 0;
     final claims = await _sb
         .from('claims')
@@ -142,8 +166,6 @@ class _PresSecDashboardOverviewState extends State<PresSecDashboardOverview> {
         .toSet();
 
     deceasedCount = approvedClaims.length;
-
-    final activeCount = approvedCount;
 
     // Collectors
     final cols = await _sb
@@ -193,7 +215,7 @@ class _PresSecDashboardOverviewState extends State<PresSecDashboardOverview> {
 
     if (mounted) {
       setState(() {
-        _activeMembers = activeCount < 0 ? 0 : activeCount;
+        _activeMembers = activeCount;
         _removedMembers = removedCount;
         _deceasedMembers = deceasedCount;
         _collectorsCount = collectorsCount;
@@ -365,22 +387,23 @@ class _PresSecDashboardOverviewState extends State<PresSecDashboardOverview> {
                 },
               ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _statCard(
-                icon: Icons.person_remove_rounded,
-                title: 'Removed Members',
-                value: '$_removedMembers',
-                color: colors.error,
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        RemovedMembersPage(dayungUnitId: widget.dayungUnitId),
-                  ),
-                ).then((_) => _load()),
-              ),
-            ),
+            // Temporarily hidden:
+            // const SizedBox(width: 12),
+            // Expanded(
+            //   child: _statCard(
+            //     icon: Icons.person_remove_rounded,
+            //     title: 'Removed Members',
+            //     value: '$_removedMembers',
+            //     color: colors.error,
+            //     onTap: () => Navigator.push(
+            //       context,
+            //       MaterialPageRoute(
+            //         builder: (_) =>
+            //             RemovedMembersPage(dayungUnitId: widget.dayungUnitId),
+            //       ),
+            //     ).then((_) => _load()),
+            //   ),
+            // ),
           ],
         ),
         const SizedBox(height: 12),

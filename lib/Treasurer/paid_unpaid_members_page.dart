@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:capstone_app/Collector/gcash_qr_page.dart';
 import 'package:capstone_app/ui/loading/page_skeleton.dart';
 import 'package:capstone_app/widgets/record_data_table.dart';
 
@@ -27,6 +28,7 @@ class PaymentMember {
   final String status;
   final double amount;
   final String userDeceasedId;
+  final String? gcashQrId;
   final String? date;
   final String? dateCollected;
   final String? deceasedName;
@@ -39,6 +41,7 @@ class PaymentMember {
     required this.status,
     required this.amount,
     this.userDeceasedId = '',
+    this.gcashQrId,
     this.date,
     this.dateCollected,
     this.deceasedName,
@@ -140,6 +143,45 @@ class _PaidUnpaidMembersPageState extends State<PaidUnpaidMembersPage>
           .order('created_at', ascending: false);
 
       final list = List<Map<String, dynamic>>.from(rows);
+      final unpaidRows = list.where((row) {
+        final status = row['status']?.toString().toLowerCase();
+        return status != 'paid';
+      }).toList();
+      final userIds = unpaidRows
+          .map((row) => row['user_id']?.toString().trim() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList();
+      final deceasedIds = unpaidRows
+          .map((row) => row['userdeceased']?.toString().trim() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList();
+      final gcashQrIdsByPayment = <String, String>{};
+      if (userIds.isNotEmpty && deceasedIds.isNotEmpty) {
+        final qrRows = await client
+            .from('gcash_qr_codes')
+            .select('gcashcodesID, uploaded_by, userdeceased')
+            .eq('dayung_unit_id', widget.dayungUnitId)
+            .eq('payment_purpose', 'for_userdeceased')
+            .inFilter('uploaded_by', userIds)
+            .inFilter('userdeceased', deceasedIds)
+            .order('created_at', ascending: false);
+
+        for (final qrRow in List<Map<String, dynamic>>.from(qrRows)) {
+          final uploadedBy = qrRow['uploaded_by']?.toString().trim() ?? '';
+          final userDeceasedId = qrRow['userdeceased']?.toString().trim() ?? '';
+          final qrId = qrRow['gcashcodesID']?.toString().trim() ?? '';
+          if (uploadedBy.isEmpty || userDeceasedId.isEmpty || qrId.isEmpty) {
+            continue;
+          }
+          gcashQrIdsByPayment.putIfAbsent(
+            '$uploadedBy|$userDeceasedId',
+            () => qrId,
+          );
+        }
+      }
+
       final paid = <PaymentMember>[];
       final unpaid = <PaymentMember>[];
 
@@ -160,6 +202,9 @@ class _PaidUnpaidMembersPageState extends State<PaidUnpaidMembersPage>
               ? (row['amount'] as num).toDouble()
               : double.tryParse('${row['amount']}') ?? 0,
           userDeceasedId: (row['userdeceased'] ?? '').toString().trim(),
+          gcashQrId:
+              gcashQrIdsByPayment['${row['user_id']?.toString().trim() ?? ''}|'
+                  '${row['userdeceased']?.toString().trim() ?? ''}'],
           date: row['created_at']?.toString(),
           dateCollected: row['paid_at']?.toString(),
           deceasedName: row['deceased_name']?.toString().trim(),
@@ -349,6 +394,19 @@ class _PaidUnpaidMembersPageState extends State<PaidUnpaidMembersPage>
     }
   }
 
+  Future<void> _openGcashQr(PaymentMember member) async {
+    final qrId = member.gcashQrId;
+    if (qrId == null || qrId.isEmpty) return;
+
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            GcashQrPage(dayungUnitId: widget.dayungUnitId, initialQrId: qrId),
+      ),
+    );
+    if (mounted) await _loadMembers();
+  }
+
   Widget _buildMemberList(List<PaymentMember> members) {
     if (_loading) {
       return const DayungPageSkeleton(
@@ -477,6 +535,19 @@ class _PaidUnpaidMembersPageState extends State<PaidUnpaidMembersPage>
                     DataCell(
                       isPaid
                           ? const Text('—')
+                          : member.gcashQrId != null
+                          ? OutlinedButton.icon(
+                              onPressed: () => _openGcashQr(member),
+                              icon: const Icon(Icons.account_balance_wallet),
+                              label: const Text('Paid using GCash'),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                minimumSize: const Size(0, 40),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            )
                           : FilledButton.icon(
                               onPressed: _updatingPaymentIds.contains(member.id)
                                   ? null
@@ -595,17 +666,23 @@ class _PaidUnpaidMembersPageState extends State<PaidUnpaidMembersPage>
             const SizedBox(height: 8),
             SizedBox(
               width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _updatingPaymentIds.contains(member.id)
-                    ? null
-                    : () => _confirmMarkPaid(member),
-                icon: const Icon(Icons.check_circle_outline_rounded),
-                label: Text(
-                  _updatingPaymentIds.contains(member.id)
-                      ? 'Updating...'
-                      : 'Mark as Paid',
-                ),
-              ),
+              child: member.gcashQrId != null
+                  ? OutlinedButton.icon(
+                      onPressed: () => _openGcashQr(member),
+                      icon: const Icon(Icons.account_balance_wallet),
+                      label: const Text('Paid using GCash'),
+                    )
+                  : FilledButton.icon(
+                      onPressed: _updatingPaymentIds.contains(member.id)
+                          ? null
+                          : () => _confirmMarkPaid(member),
+                      icon: const Icon(Icons.check_circle_outline_rounded),
+                      label: Text(
+                        _updatingPaymentIds.contains(member.id)
+                            ? 'Updating...'
+                            : 'Mark as Paid',
+                      ),
+                    ),
             ),
           ],
         ],
@@ -914,7 +991,7 @@ class _PaidUnpaidMembersPageState extends State<PaidUnpaidMembersPage>
                 ),
                 borderRadius: BorderRadius.only(
                   bottomLeft: Radius.circular(28),
-                  bottomRight: Radius.circular(28), 
+                  bottomRight: Radius.circular(28),
                 ),
                 boxShadow: [
                   BoxShadow(

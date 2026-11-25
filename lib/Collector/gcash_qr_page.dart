@@ -17,8 +17,9 @@ const Color _kHeaderGradientEnd = Color(0xFF3B82F6);
 
 class GcashQrPage extends StatefulWidget {
   final dynamic dayungUnitId; // Accept dayungUnitId
+  final String? initialQrId;
 
-  const GcashQrPage({super.key, required this.dayungUnitId});
+  const GcashQrPage({super.key, required this.dayungUnitId, this.initialQrId});
 
   @override
   State<GcashQrPage> createState() => _GcashQrPageState();
@@ -360,12 +361,17 @@ class _GcashQrPageState extends State<GcashQrPage> {
   Future<List<Map<String, dynamic>>> _fetchQrCodes() async {
     final sb = Supabase.instance.client;
     // Fetch QR codes and join with claims table to get claim id
-    final response = await sb
+    var qrQuery = sb
         .from('gcash_qr_codes')
         .select(
-          'id, set_amount_id, image_url, uploaded_by, created_at, userdeceased, dayung_unit_id, amount, refno, type, payment_purpose, status',
+          'gcashcodesID, image_url, uploaded_by, created_at, userdeceased, dayung_unit_id, amount, refno, type, payment_purpose, status',
         )
-        .eq('dayung_unit_id', widget.dayungUnitId)
+        .eq('dayung_unit_id', widget.dayungUnitId);
+    final initialQrId = widget.initialQrId?.trim();
+    if (initialQrId != null && initialQrId.isNotEmpty) {
+      qrQuery = qrQuery.eq('gcashcodesID', initialQrId);
+    }
+    final response = await qrQuery
         .order('created_at', ascending: false)
         .limit(_initialQrFetchLimit)
         .timeout(_queryTimeout);
@@ -427,36 +433,8 @@ class _GcashQrPageState extends State<GcashQrPage> {
     final paidKeys = <String>{};
     final paymentIdMap = <String, String>{};
 
-    final setAmountIds = data
-        .map((row) => row['set_amount_id'])
-        .where((value) => value != null)
-        .map((value) => value.toString())
-        .where((value) => value.isNotEmpty && _isUuid(value))
-        .toSet()
-        .toList();
-
-    if (setAmountIds.isNotEmpty) {
-      final paymentsBySetAmount = await sb
-          .from('payments')
-          .select('id, status')
-          .eq('dayung_unit_id', widget.dayungUnitId)
-          .inFilter('id', setAmountIds)
-          .timeout(_queryTimeout);
-
-      for (final payment in List<Map<String, dynamic>>.from(
-        paymentsBySetAmount,
-      )) {
-        final paymentId = payment['id']?.toString();
-        if (paymentId == null || paymentId.isEmpty) continue;
-        if (payment['status']?.toString().toLowerCase() == 'paid') {
-          paidKeys.add(paymentId);
-        }
-        paymentIdMap[paymentId] = paymentId;
-      }
-    }
-
     final qrIds = data
-        .map((row) => row['id'])
+        .map((row) => row['gcashcodesID'])
         .where((value) => value != null)
         .map((value) => value.toString())
         .where((value) => value.isNotEmpty && _isUuid(value))
@@ -530,21 +508,13 @@ class _GcashQrPageState extends State<GcashQrPage> {
     for (final row in data) {
       final uploadedBy = row['uploaded_by']?.toString() ?? '';
       final deceasedId = row['userdeceased']?.toString() ?? '';
-      final setAmountId = row['set_amount_id']?.toString();
-      final qrId = row['id']?.toString();
+      final qrId = row['gcashcodesID']?.toString();
 
-      String? paymentKey;
-      if (setAmountId != null &&
-          setAmountId.isNotEmpty &&
-          _isUuid(setAmountId)) {
-        paymentKey = setAmountId;
-      } else {
-        paymentKey = _paymentKey(
-          userId: row['uploaded_by'],
-          deathNoticeId: qrId,
-          deceasedId: row['userdeceased'],
-        );
-      }
+      final paymentKey = _paymentKey(
+        userId: row['uploaded_by'],
+        deathNoticeId: qrId,
+        deceasedId: row['userdeceased'],
+      );
 
       row['uploaded_by_name'] = userNameMap[uploadedBy] ?? '';
       row['userdeceased_name'] = userNameMap[deceasedId] ?? '';
@@ -1882,7 +1852,7 @@ class _GcashQrPageState extends State<GcashQrPage> {
     String? collectorId,
     dynamic paymentId,
   ) async {
-    final qrId = row['id']?.toString().trim() ?? '';
+    final qrId = row['gcashcodesID']?.toString().trim() ?? '';
     if (qrId.isEmpty) {
       throw Exception('Unable to mark payment as paid: missing QR identifier.');
     }
@@ -1907,7 +1877,7 @@ class _GcashQrPageState extends State<GcashQrPage> {
     await Supabase.instance.client
         .from('gcash_qr_codes')
         .update({'status': 'paid'})
-        .eq('id', qrId)
+        .eq('gcashcodesID', qrId)
         .eq('dayung_unit_id', widget.dayungUnitId);
 
     var paymentUpdate = Supabase.instance.client
@@ -2081,7 +2051,7 @@ class _GcashQrPageState extends State<GcashQrPage> {
 
                                 final updateData = {
                                   'status': 'paid',
-                                  'qr_id': row['id'],
+                                  'qr_id': row['gcashcodesID'],
                                   'paid_at': DateTime.now()
                                       .toUtc()
                                       .toIso8601String(),

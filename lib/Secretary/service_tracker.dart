@@ -573,8 +573,11 @@ class _ServiceTrackerPageState extends State<ServiceTrackerPage> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) =>
-          AddServiceDialog(deathNotice: notice, onServiceAdded: _fetchData),
+      builder: (_) => AddServiceDialog(
+        deathNotice: notice,
+        dayungUnitId: widget.dayungUnitId,
+        onServiceAdded: _fetchData,
+      ),
     );
   }
 

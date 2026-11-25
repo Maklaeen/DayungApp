@@ -355,7 +355,7 @@ class _SecretaryContributionsPageState
                                       DataColumn(label: Text('Contribution')),
                                       DataColumn(label: Text('Amount')),
                                       DataColumn(label: Text('Status')),
-                                      DataColumn(label: Text('Paid at')),
+                                      DataColumn(label: Text('Date Paid')),
                                     ],
                                     rows: _payments.map((p) {
                                       final userDeceasedId =
