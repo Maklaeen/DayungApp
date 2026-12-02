@@ -675,7 +675,6 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
         _loading = false;
       });
     } on PostgrestException catch (e) {
-      debugPrint('Failed to fetch applications: $e');
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -684,8 +683,7 @@ class _SecretaryApplicationsPageState extends State<SecretaryApplicationsPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Load failed: ${e.message}')));
-    } catch (error, stackTrace) {
-      debugPrint('Unexpected error fetching applications: $error\n$stackTrace');
+    } catch (error) {
       if (!mounted) return;
       setState(() {
         _loading = false;

@@ -134,7 +134,6 @@ class _DayungSuggestionsPageState extends State<DayungSuggestionsPage> {
       if (!mounted) return;
       setState(() => _loading = false);
     } catch (e) {
-      debugPrint('Failed to load Dayung units: $e');
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -244,8 +243,7 @@ class _DayungSuggestionsPageState extends State<DayungSuggestionsPage> {
             ? 'Match score combines preferences (70%) and distance (30% within 20 km). Some percentages are preference-only because a location is unavailable.'
             : 'Match score combines preference fit (70%) and distance (30% within 20 km).';
       });
-    } catch (e, stackTrace) {
-      debugPrint('Failed to load Dayung match percentages: $e\n$stackTrace');
+    } catch (e) {
       if (!mounted) return;
       setState(() {
         _matchPercentages = {};

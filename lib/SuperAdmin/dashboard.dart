@@ -7,6 +7,7 @@ import 'package:capstone_app/SuperAdmin/settings_page.dart';
 import 'package:capstone_app/SuperAdmin/superadmin_support.dart';
 import 'package:capstone_app/SuperAdmin/users_page.dart';
 import 'package:capstone_app/Auth/logout.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -179,10 +180,18 @@ class SuperAdminDashboardPage extends StatelessWidget {
         title: 'Manage Users',
         description:
             'Create accounts, reset passwords, and activate or deactivate access.',
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const SuperAdminUsersPage()),
-        ),
+        onTap: () async {
+          if (kDebugMode) {
+            debugPrint('[SuperAdmin] Manage Users tapped');
+          }
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const SuperAdminUsersPage()),
+          );
+          if (kDebugMode) {
+            debugPrint('[SuperAdmin] Manage Users route closed');
+          }
+        },
       ),
       _ActionTile(
         icon: Icons.badge_rounded,
@@ -435,10 +444,7 @@ class _StatTile extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             hint,
-            style: TextStyle(
-              color: colors.onSurfaceVariant,
-              height: 1.4,
-            ),
+            style: TextStyle(color: colors.onSurfaceVariant, height: 1.4),
           ),
         ],
       ),
@@ -482,11 +488,7 @@ class _ActionTile extends StatelessWidget {
                   color: colors.primaryContainer,
                   borderRadius: BorderRadius.circular(18),
                 ),
-                child: Icon(
-                  icon,
-                  color: colors.onPrimaryContainer,
-                  size: 28,
-                ),
+                child: Icon(icon, color: colors.onPrimaryContainer, size: 28),
               ),
               const SizedBox(width: 16),
               Expanded(

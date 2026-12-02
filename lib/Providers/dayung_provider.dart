@@ -137,7 +137,6 @@ class DayungUnitProvider extends ChangeNotifier {
       _currentUnitId = null; // NEW
       _currentName = null; // NEW
       _currentObj = null; // NEW
-      debugPrint('[DEBUG] loadDayungUnit error: $e');
       await prefs.remove('selectedDayungUnit');
       await prefs.remove('selectedDayungUnitData');
       await prefs.remove(_selectedDayungUnitOwnerIdKey);

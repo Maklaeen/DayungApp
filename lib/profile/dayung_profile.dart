@@ -102,7 +102,6 @@ class _DayungSettingsPageState extends State<DayungSettingsPage> {
             : locationDetails.join('\n');
       });
     } catch (error) {
-      debugPrint('Failed to load user location: $error');
       if (mounted) {
         setState(() => _userLocation = 'Unable to load location');
       }

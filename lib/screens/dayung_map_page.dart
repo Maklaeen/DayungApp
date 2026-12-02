@@ -556,11 +556,9 @@ class _DayungMapPageState extends State<DayungMapPage> {
 
     final url =
         'https://api.openrouteservice.org/v2/directions/$mode?api_key=$apiKey&start=$startLng,$startLat&end=$endLng,$endLat';
-    debugPrint('ORS GET $url');
 
     try {
       final response = await http.get(Uri.parse(url));
-      debugPrint('ORS status: ${response.statusCode}');
       if (response.statusCode == 200) {
         final data = json.decode(response.body);
         final features = data['features'] as List<dynamic>?;
@@ -589,7 +587,6 @@ class _DayungMapPageState extends State<DayungMapPage> {
           _etaMinutes = (durationSeconds / 60).round();
         });
       } else {
-        debugPrint('ORS error body: ${response.body}');
         _showRouteError(
           _isNoRouteResponse(response.body)
               ? 'No route found, might take a flight.'
@@ -597,7 +594,6 @@ class _DayungMapPageState extends State<DayungMapPage> {
         );
       }
     } catch (e) {
-      debugPrint('ORS fetch error: $e');
       _showRouteError('Unable to fetch route preview.');
     }
   }
@@ -650,7 +646,6 @@ class _DayungMapPageState extends State<DayungMapPage> {
         _etaMinutes = ((route?['duration'] as num?)?.toDouble() ?? 0) ~/ 60;
       });
     } catch (error) {
-      debugPrint('OSRM route error: $error');
       _showRouteError('Unable to fetch route preview.');
     }
   }
@@ -985,16 +980,13 @@ class _DayungMapPageState extends State<DayungMapPage> {
   }
 
   Future<void> _initLocation() async {
-    debugPrint('Requesting location permission...');
     final ok = await LocationService.ensurePermission();
-    debugPrint('Permission result: $ok');
     if (!ok) {
       if (!mounted) return;
       setState(() {
         _permissionDenied = true;
         _loadingLoc = false;
       });
-      debugPrint('Permission denied');
       return;
     }
 
@@ -1003,9 +995,6 @@ class _DayungMapPageState extends State<DayungMapPage> {
       p = await LocationService.currentPosition(
         timeout: const Duration(seconds: 8),
       );
-      debugPrint('Current position: $p');
-    } catch (e) {
-      debugPrint('Location fetch error: $e');
     } finally {
       if (!mounted) return;
       setState(() {
@@ -1839,10 +1828,6 @@ class _DayungMapPageState extends State<DayungMapPage> {
     final uid = sb.auth.currentUser?.id;
     final dayungUnitId = getDayungUnitId();
 
-    debugPrint(
-      'DEBUG: dayungUnitId value: '
-      '([32m$dayungUnitId[0m) type: [34m${dayungUnitId.runtimeType}[0m',
-    );
 
     if (uid == null || dayungUnitId == null) {
       ScaffoldMessenger.of(

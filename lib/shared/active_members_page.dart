@@ -383,6 +383,7 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
   Future<void> _removeMember(Map<String, dynamic> member) async {
     final applicationId = member['application_id'];
     final userId = (member['user_id'] ?? '').toString();
+    final senderId = _sb.auth.currentUser?.id;
     if (applicationId == null ||
         userId.isEmpty ||
         _updatingMembershipUserIds.contains(userId)) {
@@ -398,7 +399,18 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
 
     setState(() => _updatingMembershipUserIds.add(userId));
 
+    String? notificationError;
     try {
+      final unitRow = await _sb
+          .from('dayung_units')
+          .select('name')
+          .eq('id', widget.dayungUnitId)
+          .maybeSingle();
+      final dayungName = unitRow?['name']?.toString().trim();
+      if (dayungName == null || dayungName.isEmpty || senderId == null) {
+        throw StateError('The dayung name or current user could not be found.');
+      }
+
       final updatedRows = await _sb
           .from('applications')
           .update({
@@ -419,6 +431,27 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
         );
       }
 
+      try {
+        await _sb.from('notifications').insert({
+          'recipient_id': userId,
+          'sender_id': senderId,
+          'dayung_unit_id': widget.dayungUnitId,
+          'type': 'announcement',
+          'title': 'Membership Removed',
+          'body':
+              'Your membership in $dayungName has been removed by the President/Secretary. '
+              'You are no longer an active member and will no longer receive '
+              'membership-related announcements and notifications. If you believe '
+              'this action was made by mistake or have questions, please contact '
+              'or personally visit $dayungName for assistance.',
+          'announcement_id': null,
+          'read_at': null,
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      } catch (e) {
+        notificationError = e.toString();
+      }
+
       if (!mounted) return;
       setState(() {
         _members.removeWhere(
@@ -430,6 +463,16 @@ class _ActiveMembersPageState extends State<ActiveMembersPage> {
         }
       });
       await _load();
+      if (notificationError != null && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Member removed, but the notification could not be saved: '
+              '$notificationError',
+            ),
+          ),
+        );
+      }
     } on PostgrestException catch (e) {
       if (!mounted) return;
       setState(() => _updatingMembershipUserIds.remove(userId));

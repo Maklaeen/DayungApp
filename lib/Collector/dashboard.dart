@@ -4,7 +4,6 @@ import 'package:capstone_app/Collector/collcontributions.dart';
 import 'package:capstone_app/Collector/collector_receipts_page.dart';
 import 'package:capstone_app/Collector/collect_cash.dart';
 import 'package:capstone_app/Collector/collector_overall_reports_page.dart';
-import 'package:capstone_app/Collector/collector_records_page.dart';
 import 'package:capstone_app/Members/gcash_payment_page.dart' hide kPrimary;
 import 'package:capstone_app/Providers/dayung_provider.dart';
 import 'package:capstone_app/Providers/dayung_role_provider.dart';
@@ -1505,7 +1504,7 @@ class _CollectorDashboardPageState extends State<CollectorDashboardPage> {
         const SizedBox(height: 12),
         Row(
           children: [
-            Expanded(
+            /* Expanded(
               child: SizedBox(
                 height: cardHeight,
                 child: _modernActionCardGrid(
@@ -1526,6 +1525,7 @@ class _CollectorDashboardPageState extends State<CollectorDashboardPage> {
               ),
             ),
             const SizedBox(width: 12),
+            */
             Expanded(
               child: SizedBox(
                 height: cardHeight,

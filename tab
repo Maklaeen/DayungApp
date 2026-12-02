@@ -1,0 +1,228 @@
+[1mdiff --git a/lib/Secretary/beneficiaries_tab.dart b/lib/Secretary/beneficiaries_tab.dart[m
+[1mindex 057426a..8185ab2 100644[m
+[1m--- a/lib/Secretary/beneficiaries_tab.dart[m
+[1m+++ b/lib/Secretary/beneficiaries_tab.dart[m
+[36m@@ -547,9 +547,10 @@[m [mclass _SecretaryBeneficiariesTabState extends State<SecretaryBeneficiariesTab> {[m
+     final isEligible = b['eligible_to_claim'] == true;[m
+     final isUpdating = _updatingEligibilityIds.contains(beneficiaryId);[m
+     final isSendingNotif = _sendingEligibilityNotifIds.contains(beneficiaryId);[m
+[31m-    final hasBirthCertificate =[m
+[31m-        (b['birth_certificate']?.toString() ?? '').isNotEmpty;[m
+[31m-    final hasValidId = (b['valid_id']?.toString() ?? '').isNotEmpty;[m
+[32m+[m[32m    final birthCertificate = b['birth_certificate']?.toString().trim() ?? '';[m
+[32m+[m[32m    final validId = b['valid_id']?.toString().trim() ?? '';[m
+[32m+[m[32m    final hasBirthCertificate = birthCertificate.isNotEmpty;[m
+[32m+[m[32m    final hasValidId = validId.isNotEmpty;[m
+ [m
+     return Material([m
+       color: Colors.transparent,[m
+[36m@@ -755,9 +756,10 @@[m [mclass _SecretaryBeneficiariesTabState extends State<SecretaryBeneficiariesTab> {[m
+     final isUpdating = _updatingEligibilityIds.contains(beneficiaryId);[m
+     final isSendingNotif = _sendingEligibilityNotifIds.contains(beneficiaryId);[m
+ [m
+[31m-    final hasBirthCertificate =[m
+[31m-        (b['birth_certificate']?.toString() ?? '').isNotEmpty;[m
+[31m-    final hasValidId = (b['valid_id']?.toString() ?? '').isNotEmpty;[m
+[32m+[m[32m    final birthCertificate = b['birth_certificate']?.toString().trim() ?? '';[m
+[32m+[m[32m    final validId = b['valid_id']?.toString().trim() ?? '';[m
+[32m+[m[32m    final hasBirthCertificate = birthCertificate.isNotEmpty;[m
+[32m+[m[32m    final hasValidId = validId.isNotEmpty;[m
+ [m
+     return DataRow([m
+       cells: [[m
+[36m@@ -792,19 +794,23 @@[m [mclass _SecretaryBeneficiariesTabState extends State<SecretaryBeneficiariesTab> {[m
+         DataCell(Text((b['dob'] ?? 'Not provided').toString())),[m
+         DataCell(Text((b['marital_status'] ?? 'Not provided').toString())),[m
+         DataCell([m
+[31m-          Row([m
+[31m-            mainAxisSize: MainAxisSize.min,[m
+[32m+[m[32m          Wrap([m
+[32m+[m[32m            spacing: 8,[m
+[32m+[m[32m            runSpacing: 4,[m
+             children: [[m
+               if (hasBirthCertificate)[m
+[31m-                const Tooltip([m
+[31m-                  message: 'Birth certificate uploaded',[m
+[31m-                  child: Icon(Icons.picture_as_pdf, color: kAccent),[m
+[32m+[m[32m                _documentChip([m
+[32m+[m[32m                  context,[m
+[32m+[m[32m                  label: 'Birth certificate',[m
+[32m+[m[32m                  icon: Icons.picture_as_pdf,[m
+[32m+[m[32m                  url: birthCertificate,[m
+                 ),[m
+[31m-              if (hasBirthCertificate && hasValidId) const SizedBox(width: 8),[m
+               if (hasValidId)[m
+[31m-                const Tooltip([m
+[31m-                  message: 'Valid ID uploaded',[m
+[31m-                  child: Icon(Icons.credit_card, color: kAccent),[m
+[32m+[m[32m                _documentChip([m
+[32m+[m[32m                  context,[m
+[32m+[m[32m                  label: 'Valid ID',[m
+[32m+[m[32m                  icon: Icons.credit_card,[m
+[32m+[m[32m                  url: validId,[m
+                 ),[m
+               if (!hasBirthCertificate && !hasValidId) const Text('None'),[m
+             ],[m
+[36m@@ -1047,73 +1053,100 @@[m [mclass _SecretaryBeneficiariesTabState extends State<SecretaryBeneficiariesTab> {[m
+               'View',[m
+               style: TextStyle(color: kAccent, fontWeight: FontWeight.w600),[m
+             ),[m
+[31m-            onPressed: () async {[m
+[31m-              final resolved = await resolveSupabaseStorageUrl(url);[m
+[31m-              if (resolved == null) return;[m
+[32m+[m[32m            onPressed: () =>[m
+[32m+[m[32m                _openBeneficiaryDocument(context, label: label, url: url),[m
+[32m+[m[32m          ),[m
+[32m+[m[32m        ),[m
+[32m+[m[32m      ),[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+ [m
+[31m-              if (storageLooksLikePdf(resolved)) {[m
+[31m-                await launchUrl([m
+[31m-                  Uri.parse(resolved),[m
+[31m-                  mode: LaunchMode.externalApplication,[m
+[31m-                );[m
+[31m-                return;[m
+[31m-              }[m
+[32m+[m[32m  Widget _documentChip([m
+[32m+[m[32m    BuildContext context, {[m
+[32m+[m[32m    required String label,[m
+[32m+[m[32m    required IconData icon,[m
+[32m+[m[32m    required String url,[m
+[32m+[m[32m  }) {[m
+[32m+[m[32m    return ActionChip([m
+[32m+[m[32m      avatar: Icon(icon, color: kAccent, size: 18),[m
+[32m+[m[32m      label: Text(label),[m
+[32m+[m[32m      onPressed: () =>[m
+[32m+[m[32m          _openBeneficiaryDocument(context, label: label, url: url),[m
+[32m+[m[32m      visualDensity: VisualDensity.compact,[m
+[32m+[m[32m    );[m
+[32m+[m[32m  }[m
+ [m
+[31m-              if (!context.mounted) return;[m
+[31m-              showModalBottomSheet([m
+[31m-                context: context,[m
+[31m-                isScrollControlled: true,[m
+[31m-                backgroundColor: Colors.transparent,[m
+[31m-                builder: (context) {[m
+[31m-                  final height = MediaQuery.of(context).size.height * 0.85;[m
+[31m-                  return Container([m
+[31m-                    height: height,[m
+[31m-                    decoration: const BoxDecoration([m
+[31m-                      color: Colors.white,[m
+[31m-                      borderRadius: BorderRadius.vertical([m
+[31m-                        top: Radius.circular(28),[m
+[31m-                      ),[m
+[31m-                    ),[m
+[31m-                    child: Column([m
+[31m-                      children: [[m
+[31m-                        SecretarySheetHeader([m
+[31m-                          title: label,[m
+[31m-                          subtitle: 'Review the uploaded document.',[m
+[31m-                          onClose: () => Navigator.pop(context),[m
+[31m-                        ),[m
+[31m-                        Expanded([m
+[31m-                          child: Padding([m
+[31m-                            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),[m
+[31m-                            child: ClipRRect([m
+[31m-                              borderRadius: BorderRadius.circular(20),[m
+[31m-                              child: Container([m
+[31m-                                color: kBg,[m
+[31m-                                child: InteractiveViewer([m
+[31m-                                  child: Image.network([m
+[31m-                                    resolved,[m
+[31m-                                    fit: BoxFit.contain,[m
+[31m-                                    errorBuilder:[m
+[31m-                                        (context, error, stackTrace) =>[m
+[31m-                                            const Center([m
+[31m-                                              child: Text([m
+[31m-                                                'Could not load image',[m
+[31m-                                              ),[m
+[31m-                                            ),[m
+[31m-                                  ),[m
+[31m-                                ),[m
+[31m-                              ),[m
+[31m-                            ),[m
+[31m-                          ),[m
+[32m+[m[32m  Future<void> _openBeneficiaryDocument([m
+[32m+[m[32m    BuildContext context, {[m
+[32m+[m[32m    required String label,[m
+[32m+[m[32m    required String url,[m
+[32m+[m[32m  }) async {[m
+[32m+[m[32m    final resolved = await resolveSupabaseStorageUrl(url);[m
+[32m+[m[32m    if (resolved == null) {[m
+[32m+[m[32m      if (context.mounted) {[m
+[32m+[m[32m        ScaffoldMessenger.of([m
+[32m+[m[32m          context,[m
+[32m+[m[32m        ).showSnackBar(SnackBar(content: Text('Unable to load $label.')));[m
+[32m+[m[32m      }[m
+[32m+[m[32m      return;[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    if (storageLooksLikePdf(resolved)) {[m
+[32m+[m[32m      final launched = await launchUrl([m
+[32m+[m[32m        Uri.parse(resolved),[m
+[32m+[m[32m        mode: LaunchMode.externalApplication,[m
+[32m+[m[32m      );[m
+[32m+[m[32m      if (!launched && context.mounted) {[m
+[32m+[m[32m        ScaffoldMessenger.of([m
+[32m+[m[32m          context,[m
+[32m+[m[32m        ).showSnackBar(SnackBar(content: Text('Unable to open $label.')));[m
+[32m+[m[32m      }[m
+[32m+[m[32m      return;[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    if (!context.mounted) return;[m
+[32m+[m[32m    showModalBottomSheet([m
+[32m+[m[32m      context: context,[m
+[32m+[m[32m      isScrollControlled: true,[m
+[32m+[m[32m      backgroundColor: Colors.transparent,[m
+[32m+[m[32m      builder: (context) {[m
+[32m+[m[32m        final height = MediaQuery.of(context).size.height * 0.85;[m
+[32m+[m[32m        return Container([m
+[32m+[m[32m          height: height,[m
+[32m+[m[32m          decoration: const BoxDecoration([m
+[32m+[m[32m            color: Colors.white,[m
+[32m+[m[32m            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),[m
+[32m+[m[32m          ),[m
+[32m+[m[32m          child: Column([m
+[32m+[m[32m            children: [[m
+[32m+[m[32m              SecretarySheetHeader([m
+[32m+[m[32m                title: label,[m
+[32m+[m[32m                subtitle: 'Review the uploaded document.',[m
+[32m+[m[32m                onClose: () => Navigator.pop(context),[m
+[32m+[m[32m              ),[m
+[32m+[m[32m              Expanded([m
+[32m+[m[32m                child: Padding([m
+[32m+[m[32m                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),[m
+[32m+[m[32m                  child: ClipRRect([m
+[32m+[m[32m                    borderRadius: BorderRadius.circular(20),[m
+[32m+[m[32m                    child: Container([m
+[32m+[m[32m                      color: kBg,[m
+[32m+[m[32m                      child: InteractiveViewer([m
+[32m+[m[32m                        child: Image.network([m
+[32m+[m[32m                          resolved,[m
+[32m+[m[32m                          fit: BoxFit.contain,[m
+[32m+[m[32m                          errorBuilder: (context, error, stackTrace) =>[m
+[32m+[m[32m                              const Center(child: Text('Could not load image')),[m
+                         ),[m
+[31m-                      ],[m
+[32m+[m[32m                      ),[m
+                     ),[m
+[31m-                  );[m
+[31m-                },[m
+[31m-              );[m
+[31m-            },[m
+[32m+[m[32m                  ),[m
+[32m+[m[32m                ),[m
+[32m+[m[32m              ),[m
+[32m+[m[32m            ],[m
+           ),[m
+[31m-        ),[m
+[31m-      ),[m
+[32m+[m[32m        );[m
+[32m+[m[32m      },[m
+     );[m
+   }[m
+ [m

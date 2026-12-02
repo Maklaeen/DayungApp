@@ -716,18 +716,8 @@ class _NotificationPageState extends State<NotificationPage> {
     var loadStage = 'starting notification load';
 
     void logLoadError(Object error, StackTrace stackTrace) {
-      debugPrint('[Notification] Failed during $loadStage: $error');
       if (error is PostgrestException) {
-        debugPrint(
-          '[Notification] PostgREST code=${error.code}, '
-          'message=${error.message}, details=${error.details}, '
-          'hint=${error.hint}',
-        );
       }
-      debugPrintStack(
-        stackTrace: stackTrace,
-        label: '[Notification] Stack trace',
-      );
     }
 
     if (uid == null) {
@@ -827,9 +817,6 @@ class _NotificationPageState extends State<NotificationPage> {
               !error.message.contains('announcements.category')) {
             rethrow;
           }
-          debugPrint(
-            '[Notification] announcements.category is missing; loading legacy announcement fields.',
-          );
           announcementLogWarning =
               'Announcement categories are not enabled yet. Run docs/supabase-announcement-category.sql in the Supabase SQL Editor to enable them.';
           loadStage = 'loading legacy announcement fields';
@@ -884,9 +871,6 @@ class _NotificationPageState extends State<NotificationPage> {
           }
         } catch (error, stackTrace) {
           logLoadError(error, stackTrace);
-          debugPrint(
-            '[Notification] Could not load announcement posters: $error',
-          );
           announcementLogWarning ??=
               'Poster names could not be loaded. Please check your access and try again.';
         }
@@ -984,10 +968,6 @@ class _NotificationPageState extends State<NotificationPage> {
           deathNoticeRows = List<Map<String, dynamic>>.from(notices);
         } on PostgrestException catch (error, stackTrace) {
           if (error.code != '42P01') rethrow;
-          debugPrint(
-            '[Notification] death_notices relation is missing; '
-            'skipping treasurer-specific notifications.',
-          );
           logLoadError(error, stackTrace);
         }
 

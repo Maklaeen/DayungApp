@@ -1,6 +1,7 @@
 import 'package:capstone_app/SuperAdmin/superadmin_support.dart';
 import 'package:capstone_app/ui/loading/page_skeleton.dart';
 import 'package:capstone_app/utils/input_safety.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:capstone_app/widgets/record_data_table.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -11,6 +12,7 @@ const kSubText = Color(0xFF6B7280);
 const kDanger = Color(0xFFDC2626);
 const kSuccess = Color(0xFF059669);
 const kPageTint = Color(0xFFF8FAFC);
+const _usersPerPage = 25;
 
 class SuperAdminUsersPage extends StatefulWidget {
   const SuperAdminUsersPage({super.key});
@@ -22,6 +24,7 @@ class SuperAdminUsersPage extends StatefulWidget {
 class _SuperAdminUsersPageState extends State<SuperAdminUsersPage> {
   late Future<List<Map<String, dynamic>>> _usersFuture;
   String _search = '';
+  int _currentPage = 0;
 
   @override
   void initState() {
@@ -30,15 +33,37 @@ class _SuperAdminUsersPageState extends State<SuperAdminUsersPage> {
   }
 
   Future<List<Map<String, dynamic>>> _fetchUsers() async {
-    final body = await superAdminGetJson('/superadmin/users');
-    final rawUsers = (body['users'] as List?) ?? const [];
-    return rawUsers
-        .map((user) => Map<String, dynamic>.from(user as Map))
-        .toList();
+    if (kDebugMode) {
+      debugPrint('[ManageUsers] User fetch started');
+    }
+    try {
+      final body = await superAdminGetJson('/superadmin/users').timeout(
+        const Duration(seconds: 20),
+        onTimeout: () => throw Exception(
+          'Loading accounts timed out. Check your connection and try again.',
+        ),
+      );
+      final rawUsers = (body['users'] as List?) ?? const [];
+      final users = rawUsers
+          .map((user) => Map<String, dynamic>.from(user as Map))
+          .toList();
+      if (kDebugMode) {
+        debugPrint(
+          '[ManageUsers] User fetch completed (${users.length} users)',
+        );
+      }
+      return users;
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('[ManageUsers] User fetch failed: $error');
+      }
+      rethrow;
+    }
   }
 
   Future<void> _refreshUsers() async {
     setState(() {
+      _currentPage = 0;
       _usersFuture = _fetchUsers();
     });
   }
@@ -135,7 +160,11 @@ class _SuperAdminUsersPageState extends State<SuperAdminUsersPage> {
       await superAdminPostJson(path, payload);
       _showSnack(successMessage);
       return true;
-    } catch (error) {
+    } catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint('[ManageUsers] POST $path failed: $error');
+        debugPrintStack(stackTrace: stackTrace);
+      }
       _showSnack(error.toString().replaceFirst('Exception: ', ''));
       return false;
     }
@@ -164,8 +193,10 @@ class _SuperAdminUsersPageState extends State<SuperAdminUsersPage> {
               _UsersHero(
                 onCreatePressed: _createUser,
                 searchValue: _search,
-                onSearchChanged: (value) =>
-                    setState(() => _search = value.trim().toLowerCase()),
+                onSearchChanged: (value) => setState(() {
+                  _search = value.trim().toLowerCase();
+                  _currentPage = 0;
+                }),
               ),
               Expanded(
                 child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -219,6 +250,15 @@ class _SuperAdminUsersPageState extends State<SuperAdminUsersPage> {
                     final disabledCount = users
                         .where((u) => u['is_disabled'] == true)
                         .length;
+                    final pageCount = (users.length / _usersPerPage).ceil();
+                    final pageIndex = _currentPage < pageCount
+                        ? _currentPage
+                        : pageCount - 1;
+                    final firstUserIndex = pageIndex * _usersPerPage;
+                    final visibleUsers = users
+                        .skip(firstUserIndex)
+                        .take(_usersPerPage)
+                        .toList();
 
                     return RefreshIndicator(
                       onRefresh: _refreshUsers,
@@ -241,7 +281,7 @@ class _SuperAdminUsersPageState extends State<SuperAdminUsersPage> {
                               DataColumn(label: Text('Status')),
                               DataColumn(label: Text('Actions')),
                             ],
-                            rows: users.map((user) {
+                            rows: visibleUsers.map((user) {
                               final isDisabled = user['is_disabled'] == true;
                               return DataRow(
                                 cells: [
@@ -301,6 +341,45 @@ class _SuperAdminUsersPageState extends State<SuperAdminUsersPage> {
                                 ],
                               );
                             }).toList(),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                'Showing ${firstUserIndex + 1}-'
+                                '${firstUserIndex + visibleUsers.length} '
+                                'of ${users.length}',
+                                style: const TextStyle(color: kSubText),
+                              ),
+                              Row(
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Previous page',
+                                    onPressed: pageIndex == 0
+                                        ? null
+                                        : () => setState(
+                                            () => _currentPage = pageIndex - 1,
+                                          ),
+                                    icon: const Icon(
+                                      Icons.chevron_left_rounded,
+                                    ),
+                                  ),
+                                  Text('${pageIndex + 1} / $pageCount'),
+                                  IconButton(
+                                    tooltip: 'Next page',
+                                    onPressed: pageIndex >= pageCount - 1
+                                        ? null
+                                        : () => setState(
+                                            () => _currentPage = pageIndex + 1,
+                                          ),
+                                    icon: const Icon(
+                                      Icons.chevron_right_rounded,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         ],
                       ),

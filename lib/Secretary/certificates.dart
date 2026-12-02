@@ -52,8 +52,7 @@ class _CertificatesPageState extends State<CertificatesPage>
             .toList();
         _loading = false;
       });
-    } catch (e, st) {
-      debugPrint("Error fetching certificates: $e\n$st");
+    } catch (e) {
       setState(() => _loading = false);
     }
   }

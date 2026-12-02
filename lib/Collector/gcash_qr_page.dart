@@ -196,7 +196,6 @@ class _GcashQrPageState extends State<GcashQrPage> {
         });
       }
     } catch (e) {
-      debugPrint('Error loading QR: $e');
       if (!mounted) return;
       messenger.showSnackBar(SnackBar(content: Text('Error loading QR: $e')));
       setState(() {

@@ -152,12 +152,6 @@ class SetAmountsTab extends StatelessWidget {
                             payment['status'] == 'paid',
                       );
 
-                  debugPrint(
-                    'SetAmountTile: userdeceased=${item['userdeceased']} '
-                    'user_id=${selectedMember?['id']} '
-                    'status=${item['status']} '
-                    'isPaid=$isPaid',
-                  );
 
                   return ListTile(
                     title: Text(
@@ -200,9 +194,6 @@ class SetAmountsTab extends StatelessWidget {
                               rootNavigator: true,
                             );
                             // Debug print for user_id and userdeceased
-                            debugPrint(
-                              'Tapped member: user_id=${selectedMember?['id']}, userdeceased=${item['userdeceased']}',
-                            );
 
                             final controller = TextEditingController();
                             String? errorText;

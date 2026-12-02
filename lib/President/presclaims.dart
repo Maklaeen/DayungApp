@@ -28,12 +28,15 @@ class PresidentClaimsPage extends StatefulWidget {
   State<PresidentClaimsPage> createState() => _PresidentClaimsPageState();
 }
 
-class _PresidentClaimsPageState extends State<PresidentClaimsPage> {
+class _PresidentClaimsPageState extends State<PresidentClaimsPage>
+    with SingleTickerProviderStateMixin {
   final _sb = Supabase.instance.client;
 
   bool _loading = true;
   bool _updating = false;
   String _filter = 'Pending';
+  final List<String> _tabs = const ['Pending', 'Approved', 'Rejected'];
+  late final TabController _tabController;
   String _search = '';
   final TextEditingController _searchController = TextEditingController();
   String? _activeClaimId;
@@ -44,6 +47,14 @@ class _PresidentClaimsPageState extends State<PresidentClaimsPage> {
   @override
   void initState() {
     super.initState();
+    _tabController = TabController(length: _tabs.length, vsync: this);
+    _tabController.addListener(() {
+      if (_tabController.indexIsChanging) return;
+      final status = _tabs[_tabController.index];
+      if (_filter == status) return;
+      setState(() => _filter = status);
+      _loadClaims();
+    });
     _loadClaims();
   }
 
@@ -751,202 +762,206 @@ class _PresidentClaimsPageState extends State<PresidentClaimsPage> {
     );
   }
 
-  Widget _filterChip(String label) {
-    final selected = _filter == label;
+  @override
+  void dispose() {
+    _tabController.dispose();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Widget _searchField() {
     final colors = Theme.of(context).colorScheme;
-    return Expanded(
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () {
-            if (_filter == label) return;
-            setState(() => _filter = label);
-            _loadClaims();
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-            decoration: BoxDecoration(
-              color: selected ? colors.primary : colors.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: selected ? colors.primary : colors.outlineVariant,
-              ),
-            ),
-            alignment: Alignment.center,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  _statusIcon(label),
-                  size: 16,
-                  color: selected ? colors.onPrimary : colors.onSurfaceVariant,
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    label,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: selected
-                          ? colors.onPrimary
-                          : colors.onSurfaceVariant,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+    return TextField(
+      controller: _searchController,
+      onChanged: (value) => setState(() => _search = value),
+      style: TextStyle(color: colors.onSurface, fontSize: 14),
+      decoration: InputDecoration(
+        hintText: 'Search title, member, or claim...',
+        hintStyle: TextStyle(color: colors.onSurfaceVariant, fontSize: 14),
+        prefixIcon: Icon(Icons.search, color: colors.onSurfaceVariant),
+        filled: true,
+        fillColor: dayungSurface(context),
+        contentPadding: const EdgeInsets.symmetric(
+          vertical: 12,
+          horizontal: 16,
         ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: dayungBorder(context)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: dayungBorder(context)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: colors.primary, width: 2),
+        ),
+        suffixIcon: _search.isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Clear',
+                icon: Icon(Icons.close, color: colors.onSurfaceVariant),
+                onPressed: () {
+                  _searchController.clear();
+                  setState(() => _search = '');
+                },
+              ),
       ),
     );
   }
 
   @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
+    final currentStatus = _tabs[_tabController.index];
     final colors = Theme.of(context).colorScheme;
-    return Container(
-      color: dayungPageBackground(context),
-      child: RefreshIndicator(
+    return Scaffold(
+      backgroundColor: dayungPageBackground(context),
+      body: RefreshIndicator(
         onRefresh: _loadClaims,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          padding: const EdgeInsets.only(bottom: 24),
           children: [
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: dayungSectionCardDecoration(context, radius: 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+              child: Row(
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Claims Review',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                                color: colors.onSurface,
-                                fontFamily: 'Montserrat',
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Review and manage member claims',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: colors.onSurfaceVariant,
-                                fontFamily: 'OpenSans',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Refresh claims',
-                        onPressed: _loading ? null : _loadClaims,
-                        icon: const Icon(Icons.refresh_rounded),
-                        style: IconButton.styleFrom(
-                          fixedSize: const Size(48, 48),
-                          backgroundColor: dayungSurface(context),
-                          foregroundColor: colors.primary,
-                          side: BorderSide(color: dayungBorder(context)),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Claims',
+                          style: TextStyle(
+                            color: colors.onSurface,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            fontFamily: 'Montserrat',
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      _filterChip('Pending'),
-                      const SizedBox(width: 8),
-                      _filterChip('Approved'),
-                      const SizedBox(width: 8),
-                      _filterChip('Rejected'),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _searchController,
-                    onChanged: (value) => setState(() => _search = value),
-                    style: TextStyle(color: colors.onSurface, fontSize: 14),
-                    decoration: InputDecoration(
-                      hintText: 'Search claim, deceased, or member',
-                      hintStyle: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        fontSize: 14,
-                      ),
-                      prefixIcon: Icon(
-                        Icons.search_rounded,
-                        color: colors.onSurfaceVariant,
-                      ),
-                      suffixIcon: _search.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: 'Clear search',
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() => _search = '');
-                              },
-                              icon: Icon(
-                                Icons.close_rounded,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                      filled: true,
-                      fillColor: dayungSurface(context),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 14,
-                      ),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(color: dayungBorder(context)),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(color: dayungBorder(context)),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(
-                          color: colors.primary,
-                          width: 1.5,
+                        const SizedBox(height: 4),
+                        Text(
+                          'Review and manage member claims',
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 13,
+                            fontFamily: 'OpenSans',
+                          ),
                         ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Refresh claims',
+                    onPressed: _loading ? null : _loadClaims,
+                    icon: const Icon(Icons.refresh_rounded),
+                    style: IconButton.styleFrom(
+                      backgroundColor: dayungSurface(context),
+                      foregroundColor: colors.primary,
+                      side: BorderSide(color: dayungBorder(context)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
                       ),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+              child: _searchField(),
+            ),
+            Container(
+              margin: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: dayungBorder(context)),
+              ),
+              child: TabBar(
+                controller: _tabController,
+                isScrollable: false,
+                tabAlignment: TabAlignment.fill,
+                labelStyle: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                  fontFamily: 'Montserrat',
+                ),
+                unselectedLabelStyle: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                  fontFamily: 'Montserrat',
+                ),
+                labelColor: colors.primary,
+                unselectedLabelColor: colors.onSurfaceVariant,
+                dividerColor: Colors.transparent,
+                indicatorSize: TabBarIndicatorSize.tab,
+                indicator: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [
+                    BoxShadow(
+                      color: colors.shadow.withValues(alpha: 0.08),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                tabs: _tabs.map((tab) {
+                  final active = tab == currentStatus;
+                  return Tab(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _statusIcon(tab),
+                          size: 16,
+                          color: active
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            tab,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: active
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                              fontFamily: 'Montserrat',
+                              color: active
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
             if (_loading)
               const DayungPageSkeleton(
                 layout: DayungSkeletonLayout.list,
-                padding: EdgeInsets.all(8),
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
                 itemCount: 3,
               )
             else if (_filteredClaims.isEmpty)
-              _emptyClaimsState()
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: _emptyClaimsState(),
+              )
             else
-              _claimsTable(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                child: _claimsTable(),
+              ),
           ],
         ),
       ),
@@ -1037,10 +1052,12 @@ class _PresidentClaimsPageState extends State<PresidentClaimsPage> {
         DataColumn(label: Text('Filed by')),
         DataColumn(label: Text('Status')),
         DataColumn(label: Text('Submitted')),
+        DataColumn(label: Text('Claim Status')),
         DataColumn(label: Text('Details')),
       ],
       rows: _filteredClaims.map((claim) {
         final status = (claim['status'] ?? '').toString();
+        final claimed = _isClaimed(claim['claimedmoney']);
         final claimId = '${claim['id'] ?? ''}';
         final active = _activeClaimId == claimId;
         void onTap() => _showClaimDetails(claim);
@@ -1083,6 +1100,16 @@ class _PresidentClaimsPageState extends State<PresidentClaimsPage> {
               onTap: onTap,
             ),
             DataCell(Text(_formatDate(claim['date_submitted'])), onTap: onTap),
+            DataCell(
+              Text(
+                claimed ? 'YES' : 'NO',
+                style: TextStyle(
+                  color: claimed ? Colors.green : Colors.red,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              onTap: onTap,
+            ),
             DataCell(
               _updating && active
                   ? const SizedBox(

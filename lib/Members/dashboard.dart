@@ -76,7 +76,6 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
   int _currentIndex = 0;
 
   void _logLoadFailure(String operation, Object error, StackTrace stackTrace) {
-    debugPrint('[MEMBER_DASHBOARD] $operation failed: $error\n$stackTrace');
   }
 
   @override
@@ -93,7 +92,6 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
   }
 
   Future<void> _bootstrapDashboard() async {
-    debugPrint('[MEMBER_DASHBOARD] Dashboard bootstrap started.');
     try {
       await _reloadDayungFromPrefs();
     } catch (error, stackTrace) {
@@ -101,7 +99,6 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
     } finally {
       if (mounted) {
         setState(() => _isBootstrapping = false);
-        debugPrint('[MEMBER_DASHBOARD] Dashboard bootstrap completed.');
       }
     }
 
@@ -161,7 +158,6 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
         _fetchPendingApplication(),
       ]);
     } catch (e) {
-      debugPrint('Failed to load member dashboard data: $e');
     }
   }
 
@@ -387,14 +383,12 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
       final prefs = await SharedPreferences.getInstance();
       final unitJson = prefs.getString('selectedDayungUnit');
       if (unitJson == null) {
-        debugPrint('No selectedDayungUnit in prefs.');
         return;
       }
       final map = Map<String, dynamic>.from(jsonDecode(unitJson));
       final rawId = map['id'];
       final id = rawId is int ? rawId : int.tryParse('$rawId');
       if (id != null) {
-        debugPrint('Loaded Dayung unit from prefs: id=$id');
         setState(() {
           _selectedDayungUnitObj = map;
           _selectedDayungUnit = (map['name'] ?? 'Dayung Unit').toString();
@@ -402,7 +396,6 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
         });
       }
     } catch (e) {
-      debugPrint('Failed to reload Dayung from prefs: $e');
     }
   }
 
@@ -1350,11 +1343,7 @@ class _MemberDashboardPageState extends State<MemberDashboardPage>
         onTap: () {
           final user = Supabase.instance.client.auth.currentUser;
           if (user != null) {
-            debugPrint(
-              'Pay via GCash clicked by user: ${user.id} (${user.email})',
-            );
           } else {
-            debugPrint('Pay via GCash clicked by unknown user');
           }
           Navigator.push(
             context,

@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:capstone_app/ui/loading/page_skeleton.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:capstone_app/widgets/record_data_table.dart';
+import 'package:intl/intl.dart';
 
 const Color _kPrimary = Color(0xFF0D47A1);
 const Color _kDanger = Color(0xFFEF4444);
@@ -86,11 +88,12 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
       // Load collector rows and map collectors_id values.
       final colRows = await _sb
           .from('dayung_collectors')
-          .select('collectors_id, user_id')
+          .select('collectors_id, user_id, created_at')
           .eq('dayung_unit_id', widget.dayungUnitId);
 
       final collectorUserIds = <String>{};
       final collectorIdByUser = <String, String>{};
+      final collectorAssignedAtByUser = <String, dynamic>{};
       for (final row in List<Map<String, dynamic>>.from(colRows)) {
         final userId = (row['user_id'] ?? '').toString();
         if (userId.isEmpty) continue;
@@ -98,6 +101,7 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
             .toString();
         collectorUserIds.add(userId);
         collectorIdByUser[userId] = collectorId;
+        collectorAssignedAtByUser[userId] = row['created_at'];
       }
 
       // Load collector and officer user details.
@@ -157,6 +161,7 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
             'full_name': (user['full_name'] ?? 'Collector').toString(),
             'profile_url': (user['profile_url'] ?? '').toString(),
             'mobile_number': (user['mobile_number'] ?? '').toString(),
+            'created_at': collectorAssignedAtByUser[userId],
           };
         }).toList();
       } else {
@@ -176,8 +181,9 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
           .eq('type', 'membership_payment')
           .eq('status', 'paid');
 
+      final paymentRows = List<Map<String, dynamic>>.from(payments);
       final memberMap = <String, Map<String, dynamic>>{};
-      for (final r in List<Map<String, dynamic>>.from(payments)) {
+      for (final r in paymentRows) {
         final u = r['users'] as Map?;
         if (u == null) continue;
         final userId = (u['id'] ?? '').toString();
@@ -191,27 +197,54 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
         memberMap[userId] = member;
       }
 
-      final userIds = memberMap.keys.toList();
-      if (userIds.isNotEmpty) {
-        final applications = await _sb
-            .from('applications')
-            .select('user_id, assigned_collector')
-            .eq('dayung_unit_id', widget.dayungUnitId)
-            .inFilter('user_id', userIds);
+      final applications = await _sb
+          .from('applications')
+          .select('user_id, assigned_collector, isRemovedInDayung')
+          .eq('dayung_unit_id', widget.dayungUnitId);
+      final applicationRows = List<Map<String, dynamic>>.from(applications);
+      final removedApplicationUserIds = <String>{};
+      final nonRemovedApplicationUserIds = <String>{};
+      var removedApplicationRowCount = 0;
+      for (final app in applicationRows) {
+        final userId = (app['user_id'] ?? '').toString();
+        final assignedCollector = (app['assigned_collector'] ?? '').toString();
+        final isRemoved = app['isRemovedInDayung'] == true;
+        if (isRemoved) removedApplicationRowCount++;
+        if (userId.isEmpty) continue;
 
-        for (final app in List<Map<String, dynamic>>.from(applications)) {
-          final userId = (app['user_id'] ?? '').toString();
-          if (userId.isEmpty) continue;
-          final assignedCollector = (app['assigned_collector'] ?? '')
-              .toString();
-          if (assignedCollector.isEmpty) continue;
-          if (memberMap.containsKey(userId)) {
-            memberMap[userId]!['assigned_collector'] = assignedCollector;
-          }
+        if (isRemoved) {
+          removedApplicationUserIds.add(userId);
+          continue;
+        }
+        nonRemovedApplicationUserIds.add(userId);
+        if (assignedCollector.isEmpty) continue;
+
+        if (memberMap.containsKey(userId)) {
+          memberMap[userId]!['assigned_collector'] = assignedCollector;
         }
       }
 
+      final totalPaidMembersBeforeRemoval = memberMap.length;
+      final removedPaidMemberIds = removedApplicationUserIds
+          .difference(nonRemovedApplicationUserIds)
+          .intersection(memberMap.keys.toSet());
+      for (final userId in removedPaidMemberIds) {
+        memberMap.remove(userId);
+      }
+
       final members = memberMap.values.toList();
+      if (kDebugMode) {
+        debugPrint(
+          '[CollectorsManagePage] unit=${widget.dayungUnitId}: '
+          'paymentRows=${paymentRows.length}, '
+          'paidMembers=$totalPaidMembersBeforeRemoval, '
+          'applicationRows=${applicationRows.length}, '
+          'removedApplicationRows=$removedApplicationRowCount, '
+          'removedApplicationUsers=${removedApplicationUserIds.length}, '
+          'removedPaidMembers=${removedPaidMemberIds.length}, '
+          'activeMembers=${members.length}',
+        );
+      }
       members.sort(
         (a, b) =>
             (a['full_name'] as String).compareTo(b['full_name'] as String),
@@ -240,7 +273,13 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
           _loading = false;
         });
       }
-    } catch (_) {
+    } catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint(
+          '[CollectorsManagePage] Failed to load collector member totals: '
+          '$error\n$stackTrace',
+        );
+      }
       if (mounted) setState(() => _loading = false);
     }
   }
@@ -776,7 +815,6 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
               ),
             ),
 
-            // Assigned collectors section
             Expanded(
               child: _loading
                   ? const DayungPageSkeleton(
@@ -789,7 +827,6 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
                       child: ListView(
                         padding: const EdgeInsets.fromLTRB(16, 18, 16, 24),
                         children: [
-                          // Assigned collectors
                           Container(
                             padding: const EdgeInsets.all(20),
                             decoration: BoxDecoration(
@@ -875,12 +912,17 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
                                         modernStyle: true,
                                         minWidth: constraints.maxWidth > 620
                                             ? constraints.maxWidth
-                                            : 620,
+                                            : 760,
                                         columns: const [
                                           DataColumn(label: Text('Collector')),
-                                          DataColumn(label: Text('Members')),
+                                          DataColumn(
+                                            label: Text('Assigned Members'),
+                                          ),
                                           DataColumn(
                                             label: Text('Phone Number'),
+                                          ),
+                                          DataColumn(
+                                            label: Text('Date Assigned'),
                                           ),
                                           DataColumn(label: Text('Action')),
                                         ],
@@ -966,13 +1008,14 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
                                   ],
                                 ),
                                 const SizedBox(height: 16),
-                                _roleTile(
-                                  'Secretary',
-                                  _secretaryId,
-                                  _secretaryName,
-                                  _secretaryProfileUrl,
-                                  () => _showAssignRoleSheet('secretary'),
-                                ),
+                                if (_sb.auth.currentUser?.id != _secretaryId)
+                                  _roleTile(
+                                    'Secretary',
+                                    _secretaryId,
+                                    _secretaryName,
+                                    _secretaryProfileUrl,
+                                    () => _showAssignRoleSheet('secretary'),
+                                  ),
                                 _roleTile(
                                   'Treasurer',
                                   _treasurerId,
@@ -1064,7 +1107,9 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
   Widget _collectorMobileRow(Map<String, dynamic> collector) {
     final name = (collector['full_name'] ?? 'Collector').toString();
     final userId = (collector['id'] ?? '').toString();
+    final collectorId = (collector['collectors_id'] ?? '').toString();
     final phone = (collector['mobile_number'] ?? '').toString();
+    final dateAssigned = _formatAssignedDate(collector['created_at']);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
       child: Row(
@@ -1085,7 +1130,16 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${_assignedCounts[userId] ?? 0} members · ${phone.isEmpty ? 'No phone number' : phone}',
+                  '${_assignedCounts[collectorId] ?? 0} members · ${phone.isEmpty ? 'No phone number' : phone}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: _onSurfaceVariant,
+                    fontFamily: 'OpenSans',
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Date assigned: $dateAssigned',
                   style: TextStyle(
                     fontSize: 12,
                     color: _onSurfaceVariant,
@@ -1214,13 +1268,16 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
   DataRow _collectorTile(Map<String, dynamic> c) {
     final name = (c['full_name'] ?? 'Collector').toString();
     final userId = (c['id'] ?? '').toString();
+    final collectorId = (c['collectors_id'] ?? '').toString();
     final phone = (c['mobile_number'] ?? '').toString();
+    final dateAssigned = _formatAssignedDate(c['created_at']);
 
     return DataRow(
       cells: [
         DataCell(Text(name)),
-        DataCell(Text('${_assignedCounts[userId] ?? 0}')),
+        DataCell(Text('${_assignedCounts[collectorId] ?? 0}')),
         DataCell(Text(phone.isEmpty ? '—' : phone)),
+        DataCell(Text(dateAssigned)),
         DataCell(
           IconButton(
             icon: const Icon(Icons.remove_circle_rounded, color: _kDanger),
@@ -1230,6 +1287,11 @@ class _CollectorsManagePageState extends State<CollectorsManagePage> {
         ),
       ],
     );
+  }
+
+  String _formatAssignedDate(dynamic value) {
+    final date = DateTime.tryParse((value ?? '').toString());
+    return date == null ? '—' : DateFormat.yMMMd().format(date.toLocal());
   }
 
   DataRow _activeMemberTile(Map<String, dynamic> m) {

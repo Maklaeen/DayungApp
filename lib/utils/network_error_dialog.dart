@@ -41,6 +41,9 @@ class NetworkMonitor {
     if (offline) {
       if (!_isOffline) {
         _isOffline = true;
+        if (kDebugMode) {
+          debugPrint('[NetworkMonitor] Internet check failed; showing dialog');
+        }
         _showNoInternetDialog();
       }
       _startRetryLoop();
@@ -171,6 +174,9 @@ class NetworkMonitor {
     if (context == null) return;
 
     _dialogVisible = true;
+    if (kDebugMode) {
+      debugPrint('[NetworkMonitor] No Internet Connection dialog opened');
+    }
 
     showGeneralDialog<void>(
       context: context,
@@ -368,6 +374,9 @@ class NetworkMonitor {
     navigator.pop();
     _dialogVisible = false;
     _isChecking = false;
+    if (kDebugMode) {
+      debugPrint('[NetworkMonitor] No Internet Connection dialog closed');
+    }
   }
 }
 

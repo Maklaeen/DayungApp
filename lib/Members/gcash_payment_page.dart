@@ -391,22 +391,15 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
         '${DateTime.now().millisecondsSinceEpoch}_$receiptFileName';
 
     if (mounted) setState(() => _isUploading = true);
-    debugPrint(
-      '[Advance Cash] Save started: userId=${Supabase.instance.client.auth.currentUser?.id}, '
-      'dayungUnitId=${widget.dayungUnitId}, amount=$amount',
-    );
     try {
       final storageResponse = await Supabase.instance.client.storage
           .from('gcash_qr_images')
           .uploadBinary(fileName, receiptBytes);
 
       if (storageResponse.isEmpty) {
-        debugPrint('[Advance Cash] Image upload returned an empty path.');
         throw Exception('Receipt image upload failed.');
       }
-      debugPrint('[Advance Cash] Image uploaded: $storageResponse');
 
-      debugPrint('[Advance Cash] Inserting receipt into gcash_qr_codes.');
       await Supabase.instance.client.from('gcash_qr_codes').insert({
         'userdeceased': null,
         'amount': amount,
@@ -419,13 +412,10 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
         'dayung_unit_id': widget.dayungUnitId,
         'refno': refNo,
       });
-      debugPrint('[Advance Cash] Receipt insert completed successfully.');
 
       if (!mounted) return;
       setState(() {});
-    } catch (e, stackTrace) {
-      debugPrint('[Advance Cash] Save failed: $e');
-      debugPrintStack(stackTrace: stackTrace);
+    } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Unable to save advance cash receipt: $e')),
@@ -1515,9 +1505,6 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
                                                                 ? null
                                                                 : () async {
                                                                     // 1. Fetch QR code info for this dayung_unit_id
-                                                                    debugPrint(
-                                                                      'DEBUG: widget.dayungUnitId = \u001b[1m${widget.dayungUnitId}\u001b[0m',
-                                                                    );
                                                                     final qrData = await Supabase
                                                                         .instance
                                                                         .client
@@ -1534,9 +1521,6 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
 
                                                                     if (qrData ==
                                                                         null) {
-                                                                      debugPrint(
-                                                                        'DEBUG: No QR code found for dayung_unit_id: ${widget.dayungUnitId}',
-                                                                      );
                                                                       final qrList = await Supabase
                                                                           .instance
                                                                           .client
@@ -1544,9 +1528,6 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
                                                                             'gcash_qr_uploads',
                                                                           )
                                                                           .select();
-                                                                      debugPrint(
-                                                                        'DEBUG: All QR uploads: $qrList',
-                                                                      );
                                                                       if (!context
                                                                           .mounted) {
                                                                         return;
@@ -1713,9 +1694,6 @@ class _GCashPaymentPageState extends State<GCashPaymentPage> {
                                                                                                 context,
                                                                                               ) {
                                                                                                 final rawFileName = qrData['qr_image_url'];
-                                                                                                debugPrint(
-                                                                                                  'DEBUG: qr_image_url = ${rawFileName?.toString() ?? 'null'}',
-                                                                                                );
                                                                                                 if (rawFileName ==
                                                                                                         null ||
                                                                                                     rawFileName.toString().isEmpty) {

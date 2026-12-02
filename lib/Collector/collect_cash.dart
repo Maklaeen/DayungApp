@@ -35,6 +35,26 @@ class _CollectCashPageState extends State<CollectCashPage> {
     return count;
   }
 
+  double get _pendingRemittanceTotal {
+    final collectorId = _currentUserId;
+    if (collectorId == null || collectorId.isEmpty) return 0.0;
+
+    return _payments
+        .where(
+          (payment) =>
+              (payment['status'] ?? '').toString().toLowerCase() == 'paid' &&
+              (payment['collected_by'] ?? '').toString() == collectorId &&
+              (payment['type'] ?? '').toString().toLowerCase() ==
+                  'deceased_payment' &&
+              !_isClaimedMoney(payment['is_claimed']) &&
+              !_isClaimedMoney(payment['iscollectedbytreasurer']),
+        )
+        .fold<double>(
+          0.0,
+          (total, payment) => total + _asDouble(payment['amount']),
+        );
+  }
+
   static const Duration _queryTimeout = Duration(seconds: 10);
 
   final sb = Supabase.instance.client;
@@ -46,6 +66,7 @@ class _CollectCashPageState extends State<CollectCashPage> {
 
   List<Map<String, dynamic>> _approvedMembers = [];
   List<Map<String, dynamic>> _payments = [];
+  Set<String> _gcashQrIds = <String>{};
   List<Map<String, dynamic>> _deceasedOptions = [];
   List<Map<String, dynamic>> _claims = [];
   // IDs of members assigned to the logged-in collector (if any).
@@ -113,7 +134,26 @@ class _CollectCashPageState extends State<CollectCashPage> {
   }
 
   double get _totalCollectedForSelected {
+    return _totalCollectedFor(_selectedDeceased);
+  }
+
+  double get _gcashCollectedForSelected {
     final selected = _selectedDeceased;
+    if (selected == null) return 0.0;
+    return _payments
+        .where(
+          (payment) =>
+              (payment['status'] ?? '').toString().toLowerCase() == 'paid' &&
+              _gcashQrIds.contains((payment['qr_id'] ?? '').toString()) &&
+              _paymentMatchesSelected(payment, selected),
+        )
+        .fold<double>(
+          0.0,
+          (sum, payment) => sum + _asDouble(payment['amount']),
+        );
+  }
+
+  double _totalCollectedFor(Map<String, dynamic>? selected) {
     if (selected == null) return 0.0;
     return _payments
         .where(
@@ -125,6 +165,10 @@ class _CollectCashPageState extends State<CollectCashPage> {
           0.0,
           (sum, payment) => sum + _asDouble(payment['amount']),
         );
+  }
+
+  double _cashCollectedForClaim(Map<String, dynamic> claim) {
+    return _totalCollectedFor(_selectionForClaim(claim));
   }
 
   List<Map<String, dynamic>> get _filteredMembers {
@@ -236,9 +280,16 @@ class _CollectCashPageState extends State<CollectCashPage> {
         sb
             .from('payments')
             .select(
-              'id, user_id, amount, status, paid_at, created_at, collected_by, '
-              'userdeceased, dayung_unit_id, type',
+              'id, user_id, amount, status, paid_at, created_at, collected_by, qr_id, '
+              'userdeceased, dayung_unit_id, type, is_claimed, '
+              'iscollectedbytreasurer',
             )
+            .eq('dayung_unit_id', widget.dayungUnitId)
+            .timeout(_queryTimeout),
+
+        sb
+            .from('gcash_qr_codes')
+            .select('gcashcodesID')
             .eq('dayung_unit_id', widget.dayungUnitId)
             .timeout(_queryTimeout),
 
@@ -267,9 +318,13 @@ class _CollectCashPageState extends State<CollectCashPage> {
       }
 
       final payments = List<Map<String, dynamic>>.from(results[1]);
+      final gcashQrIds = {
+        for (final row in List<Map<String, dynamic>>.from(results[2]))
+          (row['gcashcodesID'] ?? '').toString(),
+      }..remove('');
 
-      final beneficiaries = List<Map<String, dynamic>>.from(results[2]);
-      final claims = List<Map<String, dynamic>>.from(results[3]);
+      final beneficiaries = List<Map<String, dynamic>>.from(results[3]);
+      final claims = List<Map<String, dynamic>>.from(results[4]);
 
       final memberIds = <String>{
         for (final row in approvedApps) (row['user_id'] ?? '').toString(),
@@ -391,6 +446,7 @@ class _CollectCashPageState extends State<CollectCashPage> {
       setState(() {
         _approvedMembers = approvedMembers;
         _payments = payments;
+        _gcashQrIds = gcashQrIds;
         _deceasedOptions = deceasedOptions;
         _claims = claims;
         _selectedDeceased = nextSelected;
@@ -574,6 +630,19 @@ class _CollectCashPageState extends State<CollectCashPage> {
     }
 
     return false;
+  }
+
+  int _unpaidMemberCountForClaim(Map<String, dynamic> claim) {
+    final selected = _selectionForClaim(claim);
+    final deceasedUserId = (claim['user_id'] ?? '').toString();
+
+    return _approvedMembers.where((member) {
+      final memberId = (member['id'] ?? '').toString();
+      return memberId.isNotEmpty &&
+          memberId != deceasedUserId &&
+          _isMemberEligibleForClaim(member, selected) &&
+          !_isMemberPaid(memberId, selected);
+    }).length;
   }
 
   Map<String, dynamic>? _paymentForMember(String memberId) {
@@ -1134,6 +1203,7 @@ class _CollectCashPageState extends State<CollectCashPage> {
         title: 'Collection overview',
         subtitle: 'Approved claims ready for cash collection.',
         cards: [
+          /*
           _statCard(
             icon: Icons.payments_rounded,
             label: 'Paid Cash',
@@ -1151,6 +1221,7 @@ class _CollectCashPageState extends State<CollectCashPage> {
             value: '$_unpaidCount',
             tone: kWarn,
           ),
+          */
           _statCard(
             icon: Icons.receipt_long_rounded,
             label: 'Approved Claims',
@@ -1158,11 +1229,19 @@ class _CollectCashPageState extends State<CollectCashPage> {
             tone: const Color(0xFF1E40AF),
           ),
           _statCard(
+            icon: Icons.payments_rounded,
+            label: 'Pending Remittance',
+            value: '₱${_pendingRemittanceTotal.toStringAsFixed(0)}',
+            tone: const Color(0xFFB45309),
+          ),
+          /*
+          _statCard(
             icon: Icons.groups_rounded,
             label: 'Approved Members',
             value: '${_approvedMembers.length}',
             tone: const Color(0xFFB45309),
           ),
+          */
         ],
       ),
       const SizedBox(height: 18),
@@ -1179,7 +1258,7 @@ class _CollectCashPageState extends State<CollectCashPage> {
         )
       else
         RecordDataTable(
-          minWidth: 720,
+          minWidth: 960,
           columnSpacing: 18,
           horizontalMargin: 14,
           headingRowHeight: 50,
@@ -1202,6 +1281,8 @@ class _CollectCashPageState extends State<CollectCashPage> {
             DataColumn(label: Text('Claim')),
             DataColumn(label: Text('Amount')),
             DataColumn(label: Text('Status')),
+            DataColumn(numeric: true, label: Text('Cash Collected')),
+            DataColumn(numeric: true, label: Text('Unpaid Members')),
             DataColumn(label: Text('Action')),
           ],
           rows: approvedClaims.map((claim) {
@@ -1254,6 +1335,26 @@ class _CollectCashPageState extends State<CollectCashPage> {
                   _statusChip(
                     claimed ? 'Claimed' : 'Unclaimed',
                     claimed ? kSuccess : kWarn,
+                  ),
+                  onTap: selectClaim,
+                ),
+                DataCell(
+                  Text(
+                    'PHP ${_cashCollectedForClaim(claim).toStringAsFixed(2)}',
+                    style: const TextStyle(
+                      color: kSuccess,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  onTap: selectClaim,
+                ),
+                DataCell(
+                  Text(
+                    '${_unpaidMemberCountForClaim(claim)}',
+                    style: const TextStyle(
+                      color: kWarn,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   onTap: selectClaim,
                 ),
@@ -1411,6 +1512,12 @@ class _CollectCashPageState extends State<CollectCashPage> {
             value: 'PHP ${_totalCollectedForSelected.toStringAsFixed(2)}',
             tone: const Color(0xFF047857),
           ),
+          _statCard(
+            icon: Icons.account_balance_wallet_outlined,
+            label: 'GCash Collected',
+            value: 'PHP ${_gcashCollectedForSelected.toStringAsFixed(2)}',
+            tone: const Color(0xFF2563EB),
+          ),
         ],
       ),
       const SizedBox(height: 18),
@@ -1427,7 +1534,7 @@ class _CollectCashPageState extends State<CollectCashPage> {
         )
       else
         RecordDataTable(
-          minWidth: 850,
+          minWidth: 980,
           columnSpacing: 18,
           horizontalMargin: 14,
           headingRowHeight: 50,
@@ -1450,6 +1557,7 @@ class _CollectCashPageState extends State<CollectCashPage> {
             DataColumn(label: Text('Member')),
             DataColumn(label: Text('Amount')),
             DataColumn(label: Text('Status')),
+            DataColumn(label: Text('Payment Method')),
             DataColumn(label: Text('Paid date')),
             DataColumn(label: Text('Action')),
           ],
@@ -1458,6 +1566,9 @@ class _CollectCashPageState extends State<CollectCashPage> {
             final payment = _paymentForMember(memberId);
             final isPaid =
                 (payment?['status'] ?? '').toString().toLowerCase() == 'paid';
+            final isGcashPayment =
+                isPaid &&
+                _gcashQrIds.contains((payment?['qr_id'] ?? '').toString());
             final isCurrentUser = _currentUserId == memberId;
             final amount = isPaid
                 ? _asDouble(payment?['amount'])
@@ -1486,6 +1597,9 @@ class _CollectCashPageState extends State<CollectCashPage> {
                     isPaid ? 'Paid' : 'Pending',
                     isPaid ? kSuccess : kWarn,
                   ),
+                ),
+                DataCell(
+                  Text(isPaid ? (isGcashPayment ? 'GCash' : 'Cash') : '—'),
                 ),
                 DataCell(Text(paidAt.isEmpty ? '—' : paidAt.split('T').first)),
                 DataCell(

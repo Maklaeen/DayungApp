@@ -395,7 +395,7 @@ class _PresidentActivityPageState extends State<PresidentActivityPage> {
                                     ),
                                     tabs: const [
                                       Tab(height: 60, text: 'Announcement log'),
-                                      Tab(height: 60, text: 'User preferences'),
+                                      Tab(height: 60, text: 'User preferences log'),
                                     ],
                                   ),
                                   const SizedBox(height: 16),

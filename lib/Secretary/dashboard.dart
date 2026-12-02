@@ -13,6 +13,7 @@ import 'package:capstone_app/President/manage_rules.dart';
 import 'package:capstone_app/pages/notification.dart';
 import 'package:capstone_app/pages/recentdeathnotices.dart';
 import 'package:capstone_app/pages/reports.dart';
+import 'package:capstone_app/shared/collector_progress_page.dart';
 import 'package:capstone_app/shared/dayung_role_navigation_bar.dart';
 import 'package:capstone_app/ui/theme/branding.dart' as branding;
 import 'package:capstone_app/utils/theme_surface.dart';
@@ -1354,7 +1355,6 @@ class _SecretaryDashboardPageState extends State<SecretaryDashboardPage> {
                 ),
               ),
               */
-              /* Temporarily hidden.
               const SizedBox(width: 12),
               Expanded(
                 child: SizedBox(
@@ -1384,7 +1384,6 @@ class _SecretaryDashboardPageState extends State<SecretaryDashboardPage> {
                   ),
                 ),
               ),
-              */
             ],
           ),
         ],

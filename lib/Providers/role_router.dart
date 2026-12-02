@@ -25,7 +25,6 @@ class _RoleRouterState extends State<RoleRouter> {
     final userId = Supabase.instance.client.auth.currentUser?.id;
     if (userId == null) return false;
 
-    debugPrint('[ROLE_ROUTER] Checking member beneficiaries.');
     try {
       final rows = await Supabase.instance.client
           .from('beneficiaries')
@@ -34,13 +33,8 @@ class _RoleRouterState extends State<RoleRouter> {
           .limit(1)
           .timeout(const Duration(seconds: 15));
       final hasNoBeneficiaries = (rows as List).isEmpty;
-      debugPrint(
-        '[ROLE_ROUTER] Beneficiary check completed: '
-        '${hasNoBeneficiaries ? 'none found' : 'records found'}.',
-      );
       return hasNoBeneficiaries;
-    } catch (error, stackTrace) {
-      debugPrint('[ROLE_ROUTER] Beneficiary check failed: $error\n$stackTrace');
+    } catch (error) {
       rethrow;
     }
   }

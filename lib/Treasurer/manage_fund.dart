@@ -71,6 +71,13 @@ class _ManageFundPageState extends State<ManageFundPage> {
   final String _sort = 'date_desc';
   String _typeFilter = 'members';
 
+  String _deceasedSearch = '';
+  String _advanceSearch = '';
+  String _membershipSearch = '';
+  int _membershipPage = 0;
+  List<Map<String, dynamic>> _membershipPayments = [];
+  List<Map<String, dynamic>> _advancePayments = [];
+
   double _totalPaid = 0.0;
   double _totalGoal = 0.0;
   int _approvedMemberCount = 0;
@@ -118,12 +125,25 @@ class _ManageFundPageState extends State<ManageFundPage> {
       final paymentResFuture = sb
           .from('payments')
           .select(
-            'amount, status, paid_at, user_id, collected_by, is_claimed, type',
+            'amount, status, paid_at, created_at, user_id, collected_by, is_claimed, type, users!payments_user_id_fkey(full_name)',
           )
           .eq('dayung_unit_id', widget.dayungUnitId)
+          .order('created_at', ascending: false)
+          .timeout(_queryTimeout);
+      final advancePaymentsFuture = sb
+          .from('advance_payments')
+          .select(
+            'id, user_id, amount, deducted_amount, has_remaining, type, created_at, users!advance_payments_user_id_fkey(full_name)',
+          )
+          .eq('dayung_unit_id', widget.dayungUnitId)
+          .order('created_at', ascending: false)
           .timeout(_queryTimeout);
 
-      final results = await Future.wait([approvedResFuture, paymentResFuture]);
+      final results = await Future.wait([
+        approvedResFuture,
+        paymentResFuture,
+        advancePaymentsFuture,
+      ]);
 
       final approvedRes = results[0];
       final approvedUserIds = {
@@ -134,6 +154,10 @@ class _ManageFundPageState extends State<ManageFundPage> {
       final paymentRes = results[1];
 
       final rows = List<Map<String, dynamic>>.from(paymentRes);
+      final membershipPayments = rows
+          .where((row) => row['type'] == 'membership_payment')
+          .toList();
+      final advancePayments = List<Map<String, dynamic>>.from(results[2]);
       final currentUserId = sb.auth.currentUser?.id;
       double treasurerCollected = 0.0;
       for (final row in rows) {
@@ -149,9 +173,6 @@ class _ManageFundPageState extends State<ManageFundPage> {
 
       final list = <Map<String, dynamic>>[];
 
-      final membershipPayments = rows
-          .where((row) => row['type'] == 'membership_payment')
-          .toList();
       final paidMembershipUserIds = <String>{};
       final unpaidMembershipUserIds = <String>{};
       _membershipPaidAmount = 0.0;
@@ -221,7 +242,7 @@ class _ManageFundPageState extends State<ManageFundPage> {
       final deceasedRes = await sb
           .from('payments')
           .select(
-            'id, amount, status, userdeceased, deceased_name, iscollectedbytreasurer',
+            'id, amount, status, userdeceased, deceased_name, iscollectedbytreasurer, created_at',
           )
           .eq('dayung_unit_id', widget.dayungUnitId)
           .eq('type', 'deceased_payment')
@@ -268,10 +289,23 @@ class _ManageFundPageState extends State<ManageFundPage> {
         deceasedPaid += paidAmount;
         deceasedTotal += totalAmount;
 
+        final latestPaymentDate = payments.fold<DateTime?>(null, (
+          latest,
+          payment,
+        ) {
+          final current = DateTime.tryParse(
+            payment['created_at']?.toString() ?? '',
+          );
+          if (current == null || (latest != null && !current.isAfter(latest))) {
+            return latest;
+          }
+          return current;
+        });
+
         deceasedPaymentsList.add({
           'id': dnId,
           'name': noticeName.isNotEmpty ? noticeName : 'Death Notice',
-          'date': '',
+          'date': latestPaymentDate?.toIso8601String() ?? '',
           'paid': paidAmount,
           'total': totalAmount,
           'progress': totalAmount > 0
@@ -345,6 +379,8 @@ class _ManageFundPageState extends State<ManageFundPage> {
         _deceasedPaymentPaid = deceasedPaid;
         _deceasedPaymentTotal = deceasedTotal;
         _deceasedPayments = deceasedPaymentsList;
+        _membershipPayments = membershipPayments;
+        _advancePayments = advancePayments;
         _loading = false;
       });
     } on PostgrestException catch (e) {
@@ -357,6 +393,8 @@ class _ManageFundPageState extends State<ManageFundPage> {
         _deceasedPaymentPaid = 0.0;
         _deceasedPaymentTotal = 0.0;
         _deceasedPayments = [];
+        _membershipPayments = [];
+        _advancePayments = [];
         _error = e.message;
         _loading = false;
       });
@@ -370,6 +408,8 @@ class _ManageFundPageState extends State<ManageFundPage> {
         _deceasedPaymentPaid = 0.0;
         _deceasedPaymentTotal = 0.0;
         _deceasedPayments = [];
+        _membershipPayments = [];
+        _advancePayments = [];
         _error = e.toString();
         _loading = false;
       });
@@ -488,49 +528,7 @@ class _ManageFundPageState extends State<ManageFundPage> {
                         children: [
                           _summaryHeader(),
                           const SizedBox(height: 12),
-                          _filtersBar(),
-                          const SizedBox(height: 10),
-                          if (_visibleFunds.isEmpty)
-                            _buildEmptyState()
-                          else
-                            LayoutBuilder(
-                              builder: (context, constraints) {
-                                if (constraints.maxWidth < 720) {
-                                  return _fundMobileRows(_visibleFunds);
-                                }
-                                return RecordDataTable(
-                                  modernStyle: true,
-                                  minWidth: constraints.maxWidth > 1050
-                                      ? constraints.maxWidth
-                                      : 1050,
-                                  dataRowMinHeight: 72,
-                                  dataRowMaxHeight: 130,
-                                  columns: [
-                                    DataColumn(
-                                      label: Text(
-                                        _typeFilter == 'membership'
-                                            ? 'Payment type'
-                                            : 'Death notice',
-                                      ),
-                                    ),
-                                    DataColumn(label: Text('Collected / goal')),
-                                    DataColumn(label: Text('Progress')),
-                                    DataColumn(
-                                      label: Text(
-                                        _typeFilter == 'membership'
-                                            ? 'Payments'
-                                            : 'Members',
-                                      ),
-                                    ),
-                                    DataColumn(label: Text('Deadline')),
-                                    DataColumn(label: Text('Actions')),
-                                  ],
-                                  rows: _visibleFunds
-                                      .map(_fundDataRow)
-                                      .toList(),
-                                );
-                              },
-                            ),
+                          _paymentSections(),
                         ],
                       ),
                     ),
@@ -539,6 +537,361 @@ class _ManageFundPageState extends State<ManageFundPage> {
         ),
       ),
     );
+  }
+
+  List<Map<String, dynamic>> get _visibleDeceasedPayments {
+    final query = _deceasedSearch.trim().toLowerCase();
+    return _deceasedPayments
+        .where(
+          (payment) =>
+              query.isEmpty ||
+              (payment['name'] ?? '').toString().toLowerCase().contains(query),
+        )
+        .take(10)
+        .toList();
+  }
+
+  List<Map<String, dynamic>> get _filteredMembershipPayments {
+    final query = _membershipSearch.trim().toLowerCase();
+    return _membershipPayments.where((payment) {
+      if (query.isEmpty) return true;
+      final userData = payment['users'];
+      final memberName = userData is Map
+          ? (userData['full_name'] ?? '').toString()
+          : '';
+      final status = (payment['status'] ?? '').toString();
+      return memberName.toLowerCase().contains(query) ||
+          status.toLowerCase().contains(query);
+    }).toList();
+  }
+
+  List<Map<String, dynamic>> get _visibleMembershipPayments {
+    final start = _membershipPage * 10;
+    final payments = _filteredMembershipPayments;
+    if (start >= payments.length) return [];
+    return payments.skip(start).take(10).toList();
+  }
+
+  int get _membershipPageCount =>
+      (_filteredMembershipPayments.length + 9) ~/ 10;
+
+  List<Map<String, dynamic>> get _visibleAdvancePayments {
+    final query = _advanceSearch.trim().toLowerCase();
+    return _advancePayments.where((payment) {
+      if (query.isEmpty) return true;
+      final userData = payment['users'];
+      final memberName = userData is Map
+          ? (userData['full_name'] ?? '').toString()
+          : '';
+      return memberName.toLowerCase().contains(query);
+    }).toList();
+  }
+
+  Widget _paymentSections() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionHeading('Membership Payment'),
+        _membershipPaymentProgress(),
+        const SizedBox(height: 10),
+        _paymentSearchField(
+          hint: 'Search member or status',
+          onChanged: (value) => setState(() {
+            _membershipSearch = value;
+            _membershipPage = 0;
+          }),
+        ),
+        const SizedBox(height: 10),
+        if (_filteredMembershipPayments.isEmpty)
+          _emptyPaymentTable(
+            _membershipSearch.trim().isEmpty
+                ? 'No membership payments yet.'
+                : 'No membership payments match your search.',
+          )
+        else
+          RecordDataTable(
+            minWidth: 700,
+            showCheckboxColumn: false,
+            dataRowMinHeight: 56,
+            dataRowMaxHeight: 72,
+            columns: const [
+              DataColumn(label: Text('Member')),
+              DataColumn(label: Text('Amount')),
+              DataColumn(label: Text('Status')),
+              DataColumn(label: Text('Date')),
+            ],
+            rows: _visibleMembershipPayments.map((payment) {
+              final userData = payment['users'];
+              final memberName = userData is Map
+                  ? (userData['full_name'] ?? 'Unknown user').toString()
+                  : 'Unknown user';
+              final status = (payment['status'] ?? 'unknown').toString();
+              return DataRow(
+                cells: [
+                  DataCell(Text(memberName)),
+                  DataCell(Text(_currency(_asDouble(payment['amount'])))),
+                  DataCell(Text(status.toUpperCase())),
+                  DataCell(
+                    Text(
+                      _formatPaymentDate(
+                        payment['paid_at'] ?? payment['created_at'],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }).toList(),
+          ),
+        if (_filteredMembershipPayments.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Showing ${_membershipPage * 10 + 1}-'
+                  '${_membershipPage * 10 + _visibleMembershipPayments.length} '
+                  'of ${_filteredMembershipPayments.length}',
+                  style: const TextStyle(color: kSubtleText, fontSize: 12),
+                ),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Previous page',
+                      onPressed: _membershipPage == 0
+                          ? null
+                          : () => setState(() => _membershipPage--),
+                      icon: const Icon(Icons.chevron_left_rounded),
+                    ),
+                    Text(
+                      '${_membershipPage + 1} / $_membershipPageCount',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    IconButton(
+                      tooltip: 'Next page',
+                      onPressed: _membershipPage >= _membershipPageCount - 1
+                          ? null
+                          : () => setState(() => _membershipPage++),
+                      icon: const Icon(Icons.chevron_right_rounded),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 24),
+        _sectionHeading('Deceased Member'),
+        const SizedBox(height: 10),
+        _paymentSearchField(
+          hint: 'Search deceased name',
+          onChanged: (value) => setState(() => _deceasedSearch = value),
+        ),
+        const SizedBox(height: 10),
+        if (_visibleDeceasedPayments.isEmpty)
+          _emptyPaymentTable(
+            _deceasedSearch.isEmpty
+                ? 'No deceased member payments yet.'
+                : 'No deceased members match your search.',
+          )
+        else
+          RecordDataTable(
+            minWidth: 850,
+            showCheckboxColumn: false,
+            dataRowMinHeight: 56,
+            dataRowMaxHeight: 72,
+            columns: const [
+              DataColumn(label: Text('Deceased member')),
+              DataColumn(label: Text('Collected')),
+              DataColumn(label: Text('Goal')),
+              DataColumn(label: Text('Remaining')),
+              DataColumn(label: Text('Latest payment')),
+              DataColumn(label: Text('Progress')),
+            ],
+            rows: _visibleDeceasedPayments.map(_paymentStatusDataRow).toList(),
+          ),
+        const SizedBox(height: 24),
+        _sectionHeading('Advance Payment'),
+        const SizedBox(height: 10),
+        _paymentSearchField(
+          hint: 'Search member name',
+          onChanged: (value) => setState(() => _advanceSearch = value),
+        ),
+        const SizedBox(height: 10),
+        if (_visibleAdvancePayments.isEmpty)
+          _emptyPaymentTable(
+            _advanceSearch.isEmpty
+                ? 'No advance payment records yet.'
+                : 'No advance payments match your search.',
+          )
+        else
+          RecordDataTable(
+            minWidth: 900,
+            showCheckboxColumn: false,
+            dataRowMinHeight: 56,
+            dataRowMaxHeight: 72,
+            columns: const [
+              DataColumn(label: Text('Member')),
+              DataColumn(label: Text('Amount')),
+              DataColumn(label: Text('Amount deducted')),
+              DataColumn(label: Text('Payment method')),
+              DataColumn(label: Text('Date recorded')),
+              DataColumn(label: Text('Has remaining')),
+            ],
+            rows: _visibleAdvancePayments.map((payment) {
+              final userData = payment['users'];
+              final memberName = userData is Map
+                  ? (userData['full_name'] ?? 'Unknown user').toString()
+                  : 'Unknown user';
+              final type = (payment['type'] ?? 'cash').toString().toLowerCase();
+              final hasRemaining =
+                  (payment['has_remaining'] ?? false)
+                      .toString()
+                      .toLowerCase() ==
+                  'true';
+              return DataRow(
+                cells: [
+                  DataCell(Text(memberName)),
+                  DataCell(Text(_currency(_asDouble(payment['amount'])))),
+                  DataCell(
+                    Text(_currency(_asDouble(payment['deducted_amount']))),
+                  ),
+                  DataCell(Text(type == 'gcash' ? 'GCash' : 'Cash')),
+                  DataCell(Text(_formatPaymentDate(payment['created_at']))),
+                  DataCell(
+                    Text(
+                      hasRemaining ? 'YES' : 'NO',
+                      style: TextStyle(color: hasRemaining ? null : Colors.red),
+                    ),
+                  ),
+                ],
+              );
+            }).toList(),
+          ),
+      ],
+    );
+  }
+
+  Widget _sectionHeading(String title, {Widget? action}) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: kNeutralText,
+            ),
+          ),
+        ),
+        if (action != null) action,
+      ],
+    );
+  }
+
+  Widget _membershipPaymentProgress() {
+    final totalAmount = _membershipPayments.fold<double>(
+      0,
+      (total, payment) => total + _asDouble(payment['amount']),
+    );
+    final progress = totalAmount <= 0
+        ? 0.0
+        : (_membershipPaidAmount / totalAmount).clamp(0.0, 1.0).toDouble();
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '${_currency(_membershipPaidAmount)} / ${_currency(totalAmount)} paid',
+                style: const TextStyle(
+                  color: kSubtleText,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                '${(progress * 100).round()}%',
+                style: const TextStyle(
+                  color: kNeutralText,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: progress,
+              minHeight: 8,
+              backgroundColor: kBorder,
+              valueColor: const AlwaysStoppedAnimation(Color(0xFF10B981)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _paymentSearchField({
+    required String hint,
+    required ValueChanged<String> onChanged,
+  }) {
+    return TextField(
+      decoration: InputDecoration(
+        hintText: hint,
+        prefixIcon: const Icon(Icons.search),
+        filled: true,
+        fillColor: kSurface,
+        contentPadding: const EdgeInsets.symmetric(
+          vertical: 12,
+          horizontal: 14,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: kBorder),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: kBorder),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFF1E40AF)),
+        ),
+      ),
+      onChanged: onChanged,
+    );
+  }
+
+  Widget _emptyPaymentTable(String message) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: kBorder),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Text(
+        message,
+        style: const TextStyle(color: kSubtleText, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+
+  String _formatPaymentDate(dynamic value) {
+    final raw = (value ?? '').toString();
+    final date = DateTime.tryParse(raw);
+    if (date == null) return raw.isEmpty ? '—' : raw;
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+        '${date.day.toString().padLeft(2, '0')}';
   }
 
   Widget _fundMobileRows(List<Map<String, dynamic>> funds) {
@@ -1045,6 +1398,7 @@ class _ManageFundPageState extends State<ManageFundPage> {
         DataCell(Text(_currency(paid))),
         DataCell(Text(_currency(total))),
         DataCell(Text(_currency(remaining))),
+        DataCell(Text(_formatPaymentDate(deceased['date']))),
         DataCell(
           SizedBox(
             width: 130,

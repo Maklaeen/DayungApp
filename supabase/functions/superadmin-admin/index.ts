@@ -30,6 +30,16 @@ function json(status: number, body: Record<string, unknown>) {
   });
 }
 
+function getErrorMessage(error: unknown) {
+  if (error instanceof Error && error.message.trim()) return error.message;
+  if (typeof error === 'string' && error.trim()) return error;
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = error.message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return 'Internal server error';
+}
+
 function sanitizeText(value: unknown, maxLength = 255) {
   if (typeof value !== 'string') return '';
   return value.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, maxLength);
@@ -553,6 +563,7 @@ Deno.serve(async (req) => {
     return json(405, { error: 'Method not allowed' });
   }
 
+  let action = 'unknown';
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
     const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? '';
@@ -579,16 +590,12 @@ Deno.serve(async (req) => {
     const requester = authCheck.user!;
     const body = await req.json().catch(() => ({}));
     const rawAction = typeof body.action === 'string' ? body.action : '';
-    const action = sanitizeText(rawAction, 60)
+    action = sanitizeText(rawAction, 60)
       .toLowerCase()
       .replace(/^\/?superadmin\//, '')
       .replace(/-/g, '_');
 
-    console.log('Superadmin action payload:', {
-      rawAction,
-      normalizedAction: action,
-      body,
-    });
+    console.log('Superadmin action requested:', action);
 
     switch (action) {
       case 'list_users': {
@@ -729,6 +736,10 @@ Deno.serve(async (req) => {
         const systemState = await loadSystemSettings(adminClient);
         const { data: authLookup, error: authLookupError } = await adminClient.auth.admin.getUserById(userId);
         if (authLookupError) {
+          console.error('Failed to load auth user for password reset:', {
+            message: authLookupError.message,
+            code: authLookupError.code,
+          });
           return json(500, { error: 'Failed to load auth user' });
         }
 
@@ -745,6 +756,10 @@ Deno.serve(async (req) => {
         });
 
         if (error) {
+          console.error('Failed to update password for auth user:', {
+            message: error.message,
+            code: error.code,
+          });
           return json(400, { error: error.message || 'Failed to reset password' });
         }
 
@@ -1096,7 +1111,12 @@ Deno.serve(async (req) => {
         });
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Internal server error';
-    return json(500, { error: message || 'Internal server error' });
+    const message = getErrorMessage(error);
+    console.error('Superadmin action failed:', {
+      action,
+      message,
+      ...(error instanceof Error ? { name: error.name, stack: error.stack } : {}),
+    });
+    return json(500, { error: message });
   }
 });

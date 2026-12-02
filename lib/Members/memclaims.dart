@@ -267,7 +267,6 @@ class _MembersClaimsPageState extends State<MembersClaimsPage>
           .eq('dayung_unit_id', widget.dayungUnitId)
           .order('date_submitted', ascending: false);
 
-      debugPrint('Claims fetched: ${(data as List).length}');
 
       final claims = List<Map<String, dynamic>>.from(data).map((c) {
         final map = Map<String, dynamic>.from(c);

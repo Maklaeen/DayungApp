@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 
 class LocationService {
@@ -26,7 +25,6 @@ class LocationService {
         ),
       );
     } catch (e) {
-      debugPrint('Error getting location: $e');
       return null;
     }
   }

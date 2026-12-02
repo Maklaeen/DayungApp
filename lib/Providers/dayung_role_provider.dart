@@ -43,7 +43,6 @@ class DayungRoleProvider extends ChangeNotifier {
 
   Future<void> refreshRoles(int? newUnitId) async {
     if (loading && newUnitId == unitId) {
-      debugPrint('[ROLES] skip: already loading for unit=$unitId');
       return;
     }
     final req = ++_reqCounter;
@@ -62,15 +61,12 @@ class DayungRoleProvider extends ChangeNotifier {
     try {
       // --- SUPERADMIN CHECK ---
       try {
-        debugPrint('Current UID: $uid');
         final user = await _sb
             .from('users')
             .select('role')
             .eq('id', uid)
             .maybeSingle();
-        debugPrint('User row: $user');
         isSuperAdmin = user?['role'] == 'superadmin';
-        debugPrint('[ROLES] isSuperAdmin=$isSuperAdmin');
       } catch (_) {
         isSuperAdmin = false;
       }
@@ -137,12 +133,10 @@ class DayungRoleProvider extends ChangeNotifier {
       }
     } catch (e) {
       _reset();
-      debugPrint('[ROLES] error: $e');
     } finally {
       if (req == _reqCounter) {
         loading = false;
         notifyListeners();
-        debugPrint('[ROLES] refreshRoles finished for unit=$unitId');
       }
     }
   }

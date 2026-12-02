@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:capstone_app/ui/loading/page_skeleton.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -144,17 +145,24 @@ Future<Map<String, dynamic>> _invokeSuperAdminEdgeFunction(
 ) async {
   final token = await _currentAccessToken();
   try {
-    final response = await Supabase.instance.client.functions.invoke(
-      _kSuperAdminEdgeFunctionName,
-      // Send a JSON-encoded string to avoid JS interop type assertions
-      // when running on web (passing a raw Dart Map can trigger engine
-      // assertions in some environments).
-      body: jsonEncode({'action': action, ...payload}),
-      headers: {
-        'Authorization': 'Bearer $token',
-        'Content-Type': 'application/json',
-      },
-    );
+    final response = await Supabase.instance.client.functions
+        .invoke(
+          _kSuperAdminEdgeFunctionName,
+          // Send a JSON-encoded string to avoid JS interop type assertions
+          // when running on web (passing a raw Dart Map can trigger engine
+          // assertions in some environments).
+          body: jsonEncode({'action': action, ...payload}),
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+          },
+        )
+        .timeout(
+          const Duration(seconds: 20),
+          onTimeout: () => throw Exception(
+            'Super Admin request timed out. Check your connection and try again.',
+          ),
+        );
     return _coerceJsonMap(response.data);
   } catch (error) {
     throw Exception(_edgeFunctionErrorMessage(error));
@@ -357,7 +365,10 @@ Future<void> _sendAuditEventServerSide(
     final response = await Supabase.instance.client.functions
         .invoke(
           _kAuditEdgeFunctionName,
-          body: {'event_name': eventName, 'fields': fields ?? const {}},
+          body: jsonEncode({
+            'event_name': eventName,
+            'fields': fields ?? const {},
+          }),
         )
         .timeout(const Duration(seconds: 10));
     _coerceJsonMap(response.data);
@@ -1145,10 +1156,14 @@ Future<Map<String, dynamic>> superAdminGetJson(String path) async {
   }
   final token = await _currentAccessToken();
   final uri = _buildBackendUri(path);
-  final response = await http.get(
-    uri,
-    headers: {'Authorization': 'Bearer $token'},
-  );
+  final response = await http
+      .get(uri, headers: {'Authorization': 'Bearer $token'})
+      .timeout(
+        const Duration(seconds: 20),
+        onTimeout: () => throw Exception(
+          'Super Admin request timed out. Check your connection and try again.',
+        ),
+      );
   return _decodeJsonResponse(response, uri);
 }
 
@@ -1159,9 +1174,6 @@ Future<Map<String, dynamic>> superAdminPostJson(
   if (!_hasExternalBackend) {
     final normalizedPath = _normalizeSuperAdminPath(path);
     if (_hasEdgeFunctionPost(normalizedPath)) {
-      debugPrint(
-        'SuperAdmin POST invoke: path=$normalizedPath action=${_kEdgeFunctionPostActions[normalizedPath]} body=$body',
-      );
       try {
         return await _invokeSuperAdminEdgeFunction(
           _kEdgeFunctionPostActions[normalizedPath]!,
@@ -1226,7 +1238,18 @@ class _SuperAdminAccessGuardState extends State<SuperAdminAccessGuard> {
   Future<bool> _checkAccess() async {
     final sb = Supabase.instance.client;
     final user = sb.auth.currentUser;
+    if (kDebugMode) {
+      debugPrint(
+        '[SuperAdminAccessGuard] ${widget.title}: checking access '
+        '(session=${user != null})',
+      );
+    }
     if (user == null) {
+      if (kDebugMode) {
+        debugPrint(
+          '[SuperAdminAccessGuard] ${widget.title}: blocked, no session',
+        );
+      }
       logAccessViolation(
         resource: widget.title,
         reason: 'unauthenticated_session',
@@ -1243,6 +1266,9 @@ class _SuperAdminAccessGuardState extends State<SuperAdminAccessGuard> {
           .timeout(const Duration(seconds: 12));
       final role = row?['role']?.toString();
       final allowed = role == 'superadmin';
+      if (kDebugMode) {
+        debugPrint('[SuperAdminAccessGuard] ${widget.title}: allowed=$allowed');
+      }
 
       if (allowed && !_viewLogged) {
         _viewLogged = true;
@@ -1264,6 +1290,11 @@ class _SuperAdminAccessGuardState extends State<SuperAdminAccessGuard> {
 
       return allowed;
     } catch (error) {
+      if (kDebugMode) {
+        debugPrint(
+          '[SuperAdminAccessGuard] ${widget.title}: access check failed: $error',
+        );
+      }
       logSystemError(
         'superadmin_access_guard',
         error,

@@ -87,9 +87,7 @@ class PushNotificationService {
           });
 
       _initialized = true;
-    } catch (error, stackTrace) {
-      debugPrint('Push notification initialization failed: $error');
-      debugPrintStack(stackTrace: stackTrace);
+    } catch (error) {
     }
   }
 
@@ -111,9 +109,7 @@ class PushNotificationService {
             AndroidFlutterLocalNotificationsPlugin
           >()
           ?.createNotificationChannel(channel);
-    } catch (error, stackTrace) {
-      debugPrint('Failed to create Android notification channel: $error');
-      debugPrintStack(stackTrace: stackTrace);
+    } catch (error) {
     }
   }
 
@@ -122,9 +118,7 @@ class PushNotificationService {
       if (await Permission.notification.isDenied) {
         await Permission.notification.request();
       }
-    } catch (error, stackTrace) {
-      debugPrint('Notification permission request failed: $error');
-      debugPrintStack(stackTrace: stackTrace);
+    } catch (error) {
     }
   }
 

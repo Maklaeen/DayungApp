@@ -21,6 +21,16 @@ const kBorderColor = Color(0xFFE5E7EB);
 const kSuccess = Color(0xFF10B981);
 const kDanger = Color(0xFFEF4444);
 const double kEdge = 16;
+const _serviceRemovalWindow = Duration(minutes: 30);
+
+bool _wasServiceCreatedWithinRemovalWindow(dynamic createdAt) {
+  if (createdAt == null) return false;
+  final createdAtUtc = DateTime.tryParse(createdAt.toString())?.toUtc();
+  if (createdAtUtc == null) return false;
+
+  final elapsed = DateTime.now().toUtc().difference(createdAtUtc);
+  return !elapsed.isNegative && elapsed <= _serviceRemovalWindow;
+}
 
 final serviceChecklistProvider =
     StateNotifierProvider.family<
@@ -38,12 +48,32 @@ class ServiceChecklistNotifier
 
   Future<void> removeService(int checklistId) async {
     final sb = Supabase.instance.client;
-    try {
-      await sb.from('service_checklist').delete().eq('id', checklistId);
-      state = state.where((item) => item['id'] != checklistId).toList();
-    } catch (e) {
-      debugPrint('Error removing service: $e');
+    final serviceIndex = state.indexWhere(
+      (item) => item['id']?.toString() == checklistId.toString(),
+    );
+    if (serviceIndex == -1 ||
+        !_wasServiceCreatedWithinRemovalWindow(
+          state[serviceIndex]['created_at'],
+        )) {
+      return;
     }
+
+    try {
+      final response = await sb
+          .from('service_checklist')
+          .delete()
+          .eq('id', checklistId)
+          .gte(
+            'created_at',
+            DateTime.now()
+                .toUtc()
+                .subtract(_serviceRemovalWindow)
+                .toIso8601String(),
+          )
+          .select('id');
+      if (response.isEmpty) return;
+      state = state.where((item) => item['id'] != checklistId).toList();
+    } catch (e) {}
   }
 
   Future<void> fetchServices() async {
@@ -54,9 +84,7 @@ class ServiceChecklistNotifier
           .select()
           .eq('claim_id', claimId);
       state = List<Map<String, dynamic>>.from(response as List);
-    } catch (e) {
-      debugPrint('Error fetching services: $e');
-    }
+    } catch (e) {}
   }
 }
 
@@ -217,10 +245,6 @@ class _ServiceTrackerPageState extends State<ServiceTrackerPage> {
             .select()
             .inFilter('claim_id', claimIds)
             .or('is_removed.is.null,is_removed.eq.false');
-        debugPrint(
-          '--- DEBUG: Raw services fetched from Supabase (is_removed = false) ---',
-        );
-        debugPrint(services.toString());
 
         final serviceRows = List<Map<String, dynamic>>.from(services as List);
         final joinedUserIds = <String>{};
@@ -274,24 +298,12 @@ class _ServiceTrackerPageState extends State<ServiceTrackerPage> {
         _userNamesById = userNamesById;
         _loading = false;
       });
-      // DEBUG: Print mapping after fetch
-      debugPrint('--- DEBUG: Notices ---');
-      for (final n in notices) {
-        debugPrint(
-          'Notice id: \\${n['id']} (as string: \\${n['id']?.toString()}) display_name: \\${n['display_name']}',
-        );
-      }
-      debugPrint('--- DEBUG: Services by Notice ---');
+
+      for (final n in notices) {}
       servicesByNotice.forEach((key, services) {
-        debugPrint('NoticeKey: \\$key -> Services count: \\${services.length}');
-        for (final s in services) {
-          debugPrint(
-            '  Service id: \\${s['id']} claim_id: \\${s['claim_id']} service_name: \\${s['service_name']}',
-          );
-        }
+        for (final s in services) {}
       });
     } catch (e) {
-      debugPrint('Error fetching notices/services: $e');
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -340,6 +352,24 @@ class _ServiceTrackerPageState extends State<ServiceTrackerPage> {
     if (endTime == null) return true;
 
     return !DateTime.now().isAfter(endTime);
+  }
+
+  bool _serviceEndDateHasPassed(Map<String, dynamic> service) {
+    final endValue = service['end_time_service'];
+    final endTime = endValue is DateTime
+        ? endValue.toLocal()
+        : DateTime.tryParse('$endValue')?.toLocal();
+    if (endTime == null) return false;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final endDate = DateTime(endTime.year, endTime.month, endTime.day);
+    return endDate.isBefore(today);
+  }
+
+  bool _serviceIsRemovable(Map<String, dynamic> service) {
+    return !_serviceEndDateHasPassed(service) &&
+        _wasServiceCreatedWithinRemovalWindow(service['created_at']);
   }
 
   List<Map<String, String>> _joinedMembers(Map<String, dynamic> service) {
@@ -515,6 +545,23 @@ class _ServiceTrackerPageState extends State<ServiceTrackerPage> {
 
   Future<void> _removeService(Map<String, dynamic> service) async {
     final messenger = ScaffoldMessenger.of(context);
+    if (_serviceEndDateHasPassed(service)) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Completed services cannot be removed.')),
+      );
+      return;
+    }
+    if (!_wasServiceCreatedWithinRemovalWindow(service['created_at'])) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Services can only be removed within 30 minutes after being added.',
+          ),
+        ),
+      );
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -538,29 +585,32 @@ class _ServiceTrackerPageState extends State<ServiceTrackerPage> {
     if (confirmed != true) return;
 
     try {
-      debugPrint('--- DEBUG: _removeService called ---');
-      debugPrint('Service object: $service');
-      debugPrint('Service id: ${service['id']?.toString() ?? 'NULL'}');
-      final updateQuery = Supabase.instance.client
+      final response = await Supabase.instance.client
           .from('service_checklist')
           .update({'is_removed': true})
-          .eq('id', int.parse(service['id'].toString()));
-      debugPrint('Update query constructed. About to execute.');
-      final response = await updateQuery;
-      debugPrint('Supabase update response: $response');
-      if (response is Map &&
-          response.containsKey('error') &&
-          response['error'] != null) {
-        debugPrint('Supabase error: ${response['error']}');
+          .eq('id', int.parse(service['id'].toString()))
+          .gte(
+            'created_at',
+            DateTime.now()
+                .toUtc()
+                .subtract(_serviceRemovalWindow)
+                .toIso8601String(),
+          )
+          .select('id');
+      if (response.isEmpty) {
+        if (!mounted) return;
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Services can only be removed within 30 minutes after being added.',
+            ),
+          ),
+        );
+        await _fetchData();
+        return;
       }
       await _fetchData();
-      if (!mounted) return;
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Service removed from tracker.')),
-      );
-    } catch (e, stack) {
-      debugPrint('Error in _removeService: $e');
-      debugPrint('Stack trace: $stack');
+    } catch (e) {
       if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(content: Text('Failed to remove service: $e')),
@@ -620,6 +670,7 @@ class _ServiceTrackerPageState extends State<ServiceTrackerPage> {
 
   Widget _buildServiceTile(Map<String, dynamic> service) {
     final notes = (service['notes'] ?? '').toString().trim();
+    final canRemove = _serviceIsRemovable(service);
     final canJoin =
         widget.allowJoin &&
         _serviceAllowsJoin(service) &&
@@ -770,8 +821,12 @@ class _ServiceTrackerPageState extends State<ServiceTrackerPage> {
           ),
           if (widget.allowManage)
             IconButton(
-              tooltip: 'Remove service',
-              onPressed: () => _removeService(service),
+              tooltip: canRemove
+                  ? 'Remove service'
+                  : _serviceEndDateHasPassed(service)
+                  ? 'Completed services cannot be removed'
+                  : 'Services can only be removed within 30 minutes after being added',
+              onPressed: canRemove ? () => _removeService(service) : null,
               icon: const Icon(Icons.delete_outline_rounded, color: kDanger),
             ),
         ],

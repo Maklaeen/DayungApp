@@ -502,7 +502,6 @@ class _LoginState extends State<Login> {
       await _routeAfterLogin({'id': res.user!.id});
     } on AuthException catch (e) {
       setState(() => _isLoading = false);
-      debugPrint('AUTH ERROR code=${e.statusCode} msg=${e.message}');
 
       final msg = e.message.toLowerCase();
       final isOffline =
@@ -540,7 +539,6 @@ class _LoginState extends State<Login> {
             password,
             row['password_hash'] as String,
           );
-          debugPrint('Local bcrypt match: $okBcrypt');
         }
       } catch (_) {}
 
@@ -553,7 +551,6 @@ class _LoginState extends State<Login> {
       );
     } catch (e) {
       setState(() => _isLoading = false);
-      debugPrint('Generic login error: $e');
 
       if (_looksOffline(e)) {
         await NetworkMonitor().checkNow();

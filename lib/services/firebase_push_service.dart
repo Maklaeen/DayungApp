@@ -45,27 +45,19 @@ class FirebasePushService {
       });
 
       FirebaseMessaging.onMessageOpenedApp.listen((message) async {
-        debugPrint(
-          '[FirebasePushService] onMessageOpenedApp: messageId=${message.messageId}, data=${message.data}',
-        );
         await PushNotificationService.instance.handleRemoteMessage(message);
       });
 
       final token = await FirebaseMessaging.instance.getToken();
       if (token != null) {
-        debugPrint('[FirebasePushService] FCM token retrieved: $token');
         await _saveTokenToSupabase(token);
       } else {
-        debugPrint('[FirebasePushService] FCM token is null');
       }
 
       FirebaseMessaging.instance.onTokenRefresh.listen((newToken) async {
-        debugPrint('[FirebasePushService] FCM token refreshed: $newToken');
         await _saveTokenToSupabase(newToken);
       });
-    } catch (error, stackTrace) {
-      debugPrint('Firebase push initialization failed: $error');
-      debugPrintStack(stackTrace: stackTrace);
+    } catch (error) {
     }
   }
 
@@ -82,7 +74,6 @@ class FirebasePushService {
     );
 
     if (settings.authorizationStatus == AuthorizationStatus.authorized) {
-      debugPrint('Push notification permission granted.');
     }
   }
 
@@ -97,12 +88,7 @@ class FirebasePushService {
         'id': user.id,
         'fcm_token': token,
       });
-      debugPrint(
-        '[FirebasePushService] Saved FCM token to Supabase for user ${user.id}',
-      );
-    } catch (error, stackTrace) {
-      debugPrint('Failed to save FCM token: $error');
-      debugPrintStack(stackTrace: stackTrace);
+    } catch (error) {
     }
   }
 }

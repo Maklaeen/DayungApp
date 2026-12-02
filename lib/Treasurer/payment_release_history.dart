@@ -138,7 +138,6 @@ class _PaymentReleaseHistoryPageState extends State<PaymentReleaseHistoryPage> {
         _loading = false;
       });
     } catch (error) {
-      debugPrint('Unable to load payment release history: $error');
       if (!mounted) return;
       setState(() {
         _error = 'Unable to load payment release history.';

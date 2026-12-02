@@ -9,10 +9,7 @@
       "type": "dart",
       "request": "launch",
       "program": "lib/main.dart",
-      "deviceId": "chrome",
-      "args": [
-        "--dart-define=SUPERADMIN_BACKEND_URL=http://localhost:3000"
-      ]
+      "deviceId": "chrome"
     },
     {
       "name": "capstone_app",

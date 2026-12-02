@@ -243,7 +243,6 @@ class _MembersContributionHistoryState
 
       // Use the ID passed from dashboard
       final int dayungId = widget.dayungUnitId;
-      debugPrint('Contrib: using dayungUnitId=$dayungId');
 
       var q = supabase
           .from('payments')
@@ -258,7 +257,6 @@ class _MembersContributionHistoryState
       final payments = List<Map<String, dynamic>>.from(
         await q.order('created_at', ascending: false),
       );
-      debugPrint('Contributions fetched: ${payments.length}');
 
       if (payments.isEmpty) {
         _setStateSafe(() {
@@ -314,7 +312,6 @@ class _MembersContributionHistoryState
         _loadingPaid = false;
       });
     } catch (error) {
-      debugPrint('Failed to fetch member contributions: $error');
       _setStateSafe(() {
         _paidContributions = [];
         _contributionError = 'Unable to load contributions. Please try again.';

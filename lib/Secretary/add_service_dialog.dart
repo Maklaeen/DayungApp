@@ -582,6 +582,7 @@ class _AddServiceDialogState extends State<AddServiceDialog> {
                                             widget.deathNotice['user_id'],
                                         'dayung_unit_id': widget.dayungUnitId,
                                         'created_at': DateTime.now()
+                                            .toUtc()
                                             .toIso8601String(),
                                         'claim_id': widget.deathNotice['id'],
                                         'is_removed': false,

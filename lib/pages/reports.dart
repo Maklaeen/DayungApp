@@ -118,9 +118,7 @@ class ReportsService {
           secretaryNamesById[(secretary['id'] ?? '').toString()] =
               (secretary['full_name'] ?? '').toString().trim();
         }
-      } catch (error) {
-        debugPrint('Unable to resolve disbursement secretary names: $error');
-      }
+      } catch (error) {}
     }
 
     final activities = claims
@@ -243,11 +241,52 @@ class ReportsService {
         .select('user_id, status, isRemovedInDayung')
         .eq('dayung_unit_id', unitId);
     final applicationRows = List<Map<String, dynamic>>.from(applications);
+    final applicationsByUser = <String, Map<String, dynamic>>{};
+    for (final application in applicationRows.where(
+      (row) => (row['status'] ?? '').toString() == 'approved',
+    )) {
+      final userId = (application['user_id'] ?? '').toString().trim();
+      if (userId.isNotEmpty) applicationsByUser[userId] = application;
+    }
+
+    final payments = await sb
+        .from('payments')
+        .select('user_id')
+        .eq('dayung_unit_id', unitId)
+        .eq('type', 'membership_payment')
+        .eq('status', 'paid');
+    final paidMemberIds = List<Map<String, dynamic>>.from(payments)
+        .map((payment) => (payment['user_id'] ?? '').toString().trim())
+        .where((userId) => userId.isNotEmpty)
+        .toSet();
+    final activeMemberIds = paidMemberIds
+        .where(
+          (userId) => applicationsByUser[userId]?['isRemovedInDayung'] != true,
+        )
+        .toSet();
+
+    final unit = await sb
+        .from('dayung_units')
+        .select('president_id, secretary_id, treasurer_id')
+        .eq('id', unitId)
+        .maybeSingle();
+    if (unit != null) {
+      final representedMemberIds = {
+        ...paidMemberIds,
+        ...applicationsByUser.entries
+            .where((entry) => entry.value['isRemovedInDayung'] == true)
+            .map((entry) => entry.key),
+      };
+      for (final key in ['president_id', 'secretary_id', 'treasurer_id']) {
+        final officerId = (unit[key] ?? '').toString().trim();
+        if (officerId.isNotEmpty && !representedMemberIds.contains(officerId)) {
+          activeMemberIds.add(officerId);
+        }
+      }
+    }
 
     return {
-      'added': applicationRows
-          .where((row) => (row['status'] ?? '').toString() == 'approved')
-          .length,
+      'added': activeMemberIds.length,
       'removed': applicationRows
           .where((row) => row['isRemovedInDayung'] == true)
           .length,
@@ -404,7 +443,6 @@ class _ReportsPageState extends State<ReportsPage> {
           unitId: widget.unitId,
         );
       } catch (error) {
-        debugPrint('Unable to load collection reports: $error');
         collectionError = 'Unable to load collection reports.';
       }
 
@@ -415,7 +453,6 @@ class _ReportsPageState extends State<ReportsPage> {
           unitId: widget.unitId,
         );
       } catch (error) {
-        debugPrint('Unable to load disbursement activity: $error');
         activityError = 'Unable to load Disbursement Activity.';
       }
       final collected = await service.fetchMoneyCollectedPerCollector(
@@ -448,7 +485,6 @@ class _ReportsPageState extends State<ReportsPage> {
         loading = false;
       });
     } catch (error) {
-      debugPrint('Unable to load reports: $error');
       if (!mounted) return;
       setState(() {
         loading = false;
@@ -817,15 +853,6 @@ class _ReportsPageState extends State<ReportsPage> {
                       _ReportExportOption.newMembers,
                     ),
                   ),
-                  ListTile(
-                    dense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-                    leading: Icon(Icons.print_rounded, color: colors.primary),
-                    title: const Text('All reports'),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () =>
-                        Navigator.pop(dialogContext, _ReportExportOption.all),
-                  ),
                 ],
               ),
             ),
@@ -1131,9 +1158,7 @@ class _ReportsPageState extends State<ReportsPage> {
       );
 
       await Printing.layoutPdf(onLayout: (_) async => document.save());
-    } catch (error, stackTrace) {
-      debugPrint('Unable to generate report PDF: $error');
-      debugPrintStack(stackTrace: stackTrace);
+    } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Unable to generate the report.')),

@@ -393,8 +393,6 @@ class _SecretaryClaimsPageState extends State<SecretaryClaimsPage>
           .update({'status': newStatusTitleCase})
           .eq('id', claimId);
       await _fetchClaims();
-    } catch (e) {
-      debugPrint("Error updating status: $e");
     } finally {
       if (mounted) setState(() => _updating = false);
     }
@@ -706,7 +704,6 @@ class _SecretaryClaimsPageState extends State<SecretaryClaimsPage>
 
       await _fetchClaims();
     } catch (e) {
-      debugPrint("Error updating claimedmoney: $e");
       if (mounted) {
         ScaffoldMessenger.of(
           context,
@@ -1143,13 +1140,14 @@ class _SecretaryClaimsPageState extends State<SecretaryClaimsPage>
         DataColumn(label: Text('Claim')),
         DataColumn(label: Text('Claimant')),
         DataColumn(label: Text('Description')),
-        DataColumn(label: Text('Deceased')),
         DataColumn(label: Text('Location')),
         DataColumn(label: Text('Submitted')),
         DataColumn(label: Text('Status')),
+        DataColumn(label: Text('Claim Status')),
       ],
       rows: claims.map((claim) {
         final status = (claim['status'] ?? '').toString();
+        final claimed = _isClaimed(claim['claimedmoney']);
         final userInfo = _userMap[(claim['user_id'] ?? '').toString()];
         final claimant =
             (claim['claimant_name'] ?? userInfo?['full_name'] ?? 'Member')
@@ -1179,19 +1177,6 @@ class _SecretaryClaimsPageState extends State<SecretaryClaimsPage>
                 description.isEmpty ? '—' : description,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-              ),
-              onTap: onTap,
-            ),
-            DataCell(
-              FutureBuilder<Map<String, dynamic>>(
-                future: getDeceasedInfo(claim),
-                builder: (context, snapshot) => Text(
-                  snapshot.hasData
-                      ? (snapshot.data!['name'] ?? 'Member').toString()
-                      : '—',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
               ),
               onTap: onTap,
             ),
@@ -1228,6 +1213,16 @@ class _SecretaryClaimsPageState extends State<SecretaryClaimsPage>
                       ),
                     ),
                   ],
+                ),
+              ),
+              onTap: onTap,
+            ),
+            DataCell(
+              Text(
+                claimed ? 'YES' : 'NO',
+                style: TextStyle(
+                  color: claimed ? Colors.green : Colors.red,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
               onTap: onTap,
@@ -1358,7 +1353,7 @@ class _SecretaryClaimsPageState extends State<SecretaryClaimsPage>
                         ),
                       ),
                       const SizedBox(height: 12),
-                      // Description
+
                       if ((claim['description'] ?? '')
                           .toString()
                           .trim()
@@ -1503,15 +1498,11 @@ class _SecretaryClaimsPageState extends State<SecretaryClaimsPage>
                               final raw = claim['death_certificate_url']
                                   .toString();
                               // Debug log raw value
-                              debugPrint('Death Certificate RAW: $raw');
                               final url = await resolveSupabaseStorageUrl(
                                 raw,
                                 client: supabase,
                               );
                               // Debug log resolved URL
-                              debugPrint(
-                                'Death Certificate RESOLVED URL: $url',
-                              );
                               if (!mounted) return;
                               if (url == null) {
                                 messenger.showSnackBar(
@@ -1635,12 +1626,10 @@ class _SecretaryClaimsPageState extends State<SecretaryClaimsPage>
                               onPressed: () async {
                                 final messenger = ScaffoldMessenger.of(context);
                                 final raw = claim['valid_ids_url'].toString();
-                                debugPrint('Valid ID RAW: $raw');
                                 final url = await resolveSupabaseStorageUrl(
                                   raw,
                                   client: supabase,
                                 );
-                                debugPrint('Valid ID RESOLVED URL: $url');
                                 if (!mounted) return;
                                 if (url == null) {
                                   messenger.showSnackBar(

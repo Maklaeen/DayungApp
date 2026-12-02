@@ -6,7 +6,6 @@ import 'package:capstone_app/President/manage_roles.dart';
 import 'package:capstone_app/President/manage_rules.dart';
 import 'package:capstone_app/Secretary/manage_applications.dart'
     as applications;
-import 'package:capstone_app/President/president_payment_page.dart';
 import 'package:capstone_app/President/president_activity_page.dart';
 import 'package:capstone_app/President/post_announcement.dart';
 import 'package:capstone_app/President/sms_announcement_page.dart';
@@ -939,21 +938,22 @@ class _PresidentDashboardPageState extends State<PresidentDashboardPage> {
           );
         },
       ),
-      _PresidentDashboardAction(
-        icon: Icons.payments_rounded,
-        title: 'Pay Contribution',
-        color: Theme.of(context).colorScheme.secondary,
-        onTap: () async {
-          final ids = await _managedDayungIds();
-          if (ids.isEmpty || !mounted) return;
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => PresidentPaymentPage(dayungUnitId: ids.first),
-            ),
-          );
-        },
-      ),
+      // Temporarily hidden.
+      // _PresidentDashboardAction(
+      //   icon: Icons.payments_rounded,
+      //   title: 'Pay Contribution',
+      //   color: Theme.of(context).colorScheme.secondary,
+      //   onTap: () async {
+      //     final ids = await _managedDayungIds();
+      //     if (ids.isEmpty || !mounted) return;
+      //     Navigator.push(
+      //       context,
+      //       MaterialPageRoute(
+      //         builder: (_) => PresidentPaymentPage(dayungUnitId: ids.first),
+      //       ),
+      //     );
+      //   },
+      // ),
       _PresidentDashboardAction(
         icon: Icons.rule_rounded,
         title: 'Manage User Preferences',
@@ -1014,12 +1014,13 @@ class _PresidentDashboardPageState extends State<PresidentDashboardPage> {
       ),
     ];
     final quickAccessActions = [
-      _PresidentDashboardAction(
-        icon: Icons.bar_chart_rounded,
-        title: 'Contributions',
-        color: Theme.of(context).colorScheme.primary,
-        onTap: () => setState(() => _currentIndex = 1),
-      ),
+      // Temporarily hidden.
+      // _PresidentDashboardAction(
+      //   icon: Icons.bar_chart_rounded,
+      //   title: 'Contributions',
+      //   color: Theme.of(context).colorScheme.primary,
+      //   onTap: () => setState(() => _currentIndex = 1),
+      // ),
       _PresidentDashboardAction(
         icon: Icons.assignment_rounded,
         title: 'Claims',

@@ -186,33 +186,19 @@ class _PostAnnouncementPageState extends State<PostAnnouncementPage> {
         );
 
         if (notificationRows.isNotEmpty) {
-          debugPrint(
-            '[Announcement] inserting ${notificationRows.length} notification rows. First row: ${notificationRows.first}',
-          );
           try {
             await sb.from('notifications').insert(notificationRows);
-            debugPrint(
-              '[Announcement] notifications insert SUCCESS: ${notificationRows.length} rows',
-            );
 
             try {
-              debugPrint('[Announcement] calling notify-announcement');
 
               final notifyResponse = await sb.functions.invoke(
                 'notify-announcement',
                 body: {'notifications': notificationRows},
               );
 
-              debugPrint(
-                '[Announcement] push function invoke SUCCESS: $notifyResponse',
-              );
-            } catch (e, st) {
-              debugPrint('[Announcement] push function invoke FAILED: $e');
-              debugPrintStack(stackTrace: st);
+            } catch (e) {
             }
-          } catch (e, st) {
-            debugPrint('[Announcement] notifications insert FAILED: $e');
-            debugPrintStack(stackTrace: st);
+          } catch (e) {
             rethrow;
           }
         }

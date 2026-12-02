@@ -70,7 +70,6 @@ Future<void> main() async {
     navigatorKey: globalNavigatorKey,
     onTap: (payload) {
       if (payload != null) {
-        debugPrint('Notification tapped with payload: $payload');
       }
     },
   );

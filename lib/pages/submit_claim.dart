@@ -442,9 +442,6 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
         'claims/$claimId/death_cert_${DateTime.now().millisecondsSinceEpoch}.$ext';
 
     try {
-      debugPrint(
-        '[UPLOAD] bucket=$bucket fileName=$fileName size=${bytes.length} mime=$mime',
-      );
 
       final storedPath = await storage
           .from(bucket)
@@ -454,14 +451,11 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
             fileOptions: FileOptions(contentType: mime, upsert: false),
           );
 
-      debugPrint('[UPLOAD] stored path: $storedPath');
 
       return buildStorageRef(bucket, fileName);
-    } on StorageException catch (e, st) {
-      debugPrint('[UPLOAD][StorageException] ${e.message}\n$st');
+    } on StorageException {
       rethrow;
-    } catch (e, st) {
-      debugPrint('[UPLOAD][GenericError] $e\n$st');
+    } catch (e) {
       rethrow;
     }
   }
@@ -501,11 +495,9 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
             fileOptions: FileOptions(contentType: mime, upsert: false),
           );
       return buildStorageRef(bucket, fileName);
-    } on StorageException catch (e, st) {
-      debugPrint('[VALID_ID][StorageException] ${e.message}\n$st');
+    } on StorageException {
       rethrow;
-    } catch (e, st) {
-      debugPrint('[VALID_ID][GenericError] $e\n$st');
+    } catch (e) {
       rethrow;
     }
   }
@@ -642,7 +634,6 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
         }
       }
     } catch (e) {
-      debugPrint('Failed to fetch deceased dob/age: $e');
     }
 
     setState(() => _submitting = true);
@@ -737,8 +728,7 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
 
       if (!mounted) return;
       Navigator.of(context).pop(true);
-    } catch (e, st) {
-      debugPrint('CLAIM SUBMIT ERROR: $e\n$st');
+    } catch (e) {
       if (!mounted) return;
       messenger.showSnackBar(SnackBar(content: Text('Submit failed: $e')));
     } finally {

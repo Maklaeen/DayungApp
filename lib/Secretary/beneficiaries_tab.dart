@@ -547,9 +547,10 @@ class _SecretaryBeneficiariesTabState extends State<SecretaryBeneficiariesTab> {
     final isEligible = b['eligible_to_claim'] == true;
     final isUpdating = _updatingEligibilityIds.contains(beneficiaryId);
     final isSendingNotif = _sendingEligibilityNotifIds.contains(beneficiaryId);
-    final hasBirthCertificate =
-        (b['birth_certificate']?.toString() ?? '').isNotEmpty;
-    final hasValidId = (b['valid_id']?.toString() ?? '').isNotEmpty;
+    final birthCertificate = b['birth_certificate']?.toString().trim() ?? '';
+    final validId = b['valid_id']?.toString().trim() ?? '';
+    final hasBirthCertificate = birthCertificate.isNotEmpty;
+    final hasValidId = validId.isNotEmpty;
 
     return Material(
       color: Colors.transparent,
@@ -755,9 +756,10 @@ class _SecretaryBeneficiariesTabState extends State<SecretaryBeneficiariesTab> {
     final isUpdating = _updatingEligibilityIds.contains(beneficiaryId);
     final isSendingNotif = _sendingEligibilityNotifIds.contains(beneficiaryId);
 
-    final hasBirthCertificate =
-        (b['birth_certificate']?.toString() ?? '').isNotEmpty;
-    final hasValidId = (b['valid_id']?.toString() ?? '').isNotEmpty;
+    final birthCertificate = b['birth_certificate']?.toString().trim() ?? '';
+    final validId = b['valid_id']?.toString().trim() ?? '';
+    final hasBirthCertificate = birthCertificate.isNotEmpty;
+    final hasValidId = validId.isNotEmpty;
 
     return DataRow(
       cells: [
@@ -792,19 +794,23 @@ class _SecretaryBeneficiariesTabState extends State<SecretaryBeneficiariesTab> {
         DataCell(Text((b['dob'] ?? 'Not provided').toString())),
         DataCell(Text((b['marital_status'] ?? 'Not provided').toString())),
         DataCell(
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
             children: [
               if (hasBirthCertificate)
-                const Tooltip(
-                  message: 'Birth certificate uploaded',
-                  child: Icon(Icons.picture_as_pdf, color: kAccent),
+                _documentChip(
+                  context,
+                  label: 'Birth certificate',
+                  icon: Icons.picture_as_pdf,
+                  url: birthCertificate,
                 ),
-              if (hasBirthCertificate && hasValidId) const SizedBox(width: 8),
               if (hasValidId)
-                const Tooltip(
-                  message: 'Valid ID uploaded',
-                  child: Icon(Icons.credit_card, color: kAccent),
+                _documentChip(
+                  context,
+                  label: 'Valid ID',
+                  icon: Icons.credit_card,
+                  url: validId,
                 ),
               if (!hasBirthCertificate && !hasValidId) const Text('None'),
             ],
@@ -1047,73 +1053,100 @@ class _SecretaryBeneficiariesTabState extends State<SecretaryBeneficiariesTab> {
               'View',
               style: TextStyle(color: kAccent, fontWeight: FontWeight.w600),
             ),
-            onPressed: () async {
-              final resolved = await resolveSupabaseStorageUrl(url);
-              if (resolved == null) return;
-
-              if (storageLooksLikePdf(resolved)) {
-                await launchUrl(
-                  Uri.parse(resolved),
-                  mode: LaunchMode.externalApplication,
-                );
-                return;
-              }
-
-              if (!context.mounted) return;
-              showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                backgroundColor: Colors.transparent,
-                builder: (context) {
-                  final height = MediaQuery.of(context).size.height * 0.85;
-                  return Container(
-                    height: height,
-                    decoration: const BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.vertical(
-                        top: Radius.circular(28),
-                      ),
-                    ),
-                    child: Column(
-                      children: [
-                        SecretarySheetHeader(
-                          title: label,
-                          subtitle: 'Review the uploaded document.',
-                          onClose: () => Navigator.pop(context),
-                        ),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(20),
-                              child: Container(
-                                color: kBg,
-                                child: InteractiveViewer(
-                                  child: Image.network(
-                                    resolved,
-                                    fit: BoxFit.contain,
-                                    errorBuilder:
-                                        (context, error, stackTrace) =>
-                                            const Center(
-                                              child: Text(
-                                                'Could not load image',
-                                              ),
-                                            ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
+            onPressed: () =>
+                _openBeneficiaryDocument(context, label: label, url: url),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _documentChip(
+    BuildContext context, {
+    required String label,
+    required IconData icon,
+    required String url,
+  }) {
+    return ActionChip(
+      avatar: Icon(icon, color: kAccent, size: 18),
+      label: Text(label),
+      onPressed: () =>
+          _openBeneficiaryDocument(context, label: label, url: url),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+
+  Future<void> _openBeneficiaryDocument(
+    BuildContext context, {
+    required String label,
+    required String url,
+  }) async {
+    final resolved = await resolveSupabaseStorageUrl(url);
+    if (resolved == null) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Unable to load $label.')));
+      }
+      return;
+    }
+
+    if (storageLooksLikePdf(resolved)) {
+      final launched = await launchUrl(
+        Uri.parse(resolved),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched && context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Unable to open $label.')));
+      }
+      return;
+    }
+
+    if (!context.mounted) return;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (context) {
+        final height = MediaQuery.of(context).size.height * 0.85;
+        return Container(
+          height: height,
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          child: Column(
+            children: [
+              SecretarySheetHeader(
+                title: label,
+                subtitle: 'Review the uploaded document.',
+                onClose: () => Navigator.pop(context),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Container(
+                      color: kBg,
+                      child: InteractiveViewer(
+                        child: Image.network(
+                          resolved,
+                          fit: BoxFit.contain,
+                          errorBuilder: (context, error, stackTrace) =>
+                              const Center(child: Text('Could not load image')),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
