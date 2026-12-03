@@ -1,5 +1,5 @@
 import 'package:capstone_app/pages/submit_claim.dart'
-    hide kSubtleText, kNeutralText, kPrimaryDark, kPrimary;
+    hide kNeutralText, kPrimaryDark, kPrimary;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:capstone_app/providers/claim_tracking_provider.dart';
@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart' as r;
 import 'package:capstone_app/ui/loading/page_skeleton.dart';
 import 'package:capstone_app/utils/theme_surface.dart';
 import 'package:capstone_app/widgets/record_data_table.dart';
+import 'package:capstone_app/shared/claim_vigil_location_card.dart';
 
 // Collor palette
 const double kCardRadius = 18;
@@ -261,12 +262,11 @@ class _MembersClaimsPageState extends State<MembersClaimsPage>
       final data = await Supabase.instance.client
           .from('claims')
           .select(
-            'id, title, description, status, date_submitted, dayung_unit_id, user_id, beneficiary_id, death_certificate_url, date_of_death, claimedmoney',
+            'id, title, description, status, date_submitted, dayung_unit_id, user_id, beneficiary_id, death_certificate_url, date_of_death, claimedmoney, vigil_address, vigil_barangay, vigil_latitude, vigil_longitude',
           )
           .eq('user_id', user.id)
           .eq('dayung_unit_id', widget.dayungUnitId)
           .order('date_submitted', ascending: false);
-
 
       final claims = List<Map<String, dynamic>>.from(data).map((c) {
         final map = Map<String, dynamic>.from(c);
@@ -433,7 +433,7 @@ class _MembersClaimsPageState extends State<MembersClaimsPage>
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
@@ -820,6 +820,8 @@ class _MembersClaimsPageState extends State<MembersClaimsPage>
                         ),
                       ),
                     const SizedBox(height: 18),
+                    ClaimVigilLocationCard(claim: claim),
+                    const SizedBox(height: 18),
                     trackingSection(),
                     const SizedBox(height: 22),
                     SizedBox(
@@ -868,102 +870,108 @@ class _MembersClaimsPageState extends State<MembersClaimsPage>
         child: Column(
           children: [
             Expanded(
-              child: Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: dayungSurface(context),
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(30),
-                  ),
-                  boxShadow: [dayungTopShadow(context)],
-                ),
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: NestedScrollView(
-                        headerSliverBuilder: (context, innerBoxIsScrolled) => [
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                isWide ? 24 : 16,
-                                18,
-                                isWide ? 24 : 16,
-                                0,
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          'My claims',
-                                          style: theme.textTheme.titleLarge
-                                              ?.copyWith(
-                                                color: colors.onSurface,
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          'Track requests and review their status.',
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                                color: colors.onSurfaceVariant,
-                                              ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Refresh claims',
-                                    onPressed: _refresh,
-                                    icon: const Icon(Icons.refresh_rounded),
-                                    color: colors.primary,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                isWide ? 24 : 16,
-                                18,
-                                isWide ? 24 : 16,
-                                0,
-                              ),
-                              child: _searchField(),
-                            ),
-                          ),
-                          SliverToBoxAdapter(
-                            child: Padding(
-                              padding: EdgeInsets.fromLTRB(
-                                isWide ? 24 : 16,
-                                12,
-                                isWide ? 24 : 16,
-                                12,
-                              ),
-                              child: _buildTabShell(
-                                pendingCount: ongoingList.length,
-                                historyCount: historyList.length,
-                                trackingCount: trackingList.length,
-                              ),
-                            ),
-                          ),
-                        ],
-                        body: TabBarView(
-                          controller: _tabController,
-                          children: [
-                            _claimListView(ongoingList, true),
-                            _claimListView(historyList, false),
-                            _trackingListView(trackingList),
-                          ],
-                        ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1280),
+                  child: Container(
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: dayungSurface(context),
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(30),
                       ),
+                      boxShadow: [dayungTopShadow(context)],
                     ),
-                  ],
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: NestedScrollView(
+                            headerSliverBuilder: (context, innerBoxIsScrolled) => [
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    isWide ? 24 : 16,
+                                    18,
+                                    isWide ? 24 : 16,
+                                    0,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'My claims',
+                                              style: theme.textTheme.titleLarge
+                                                  ?.copyWith(
+                                                    color: colors.onSurface,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              'Track requests and review their status.',
+                                              style: theme.textTheme.bodyMedium
+                                                  ?.copyWith(
+                                                    color:
+                                                        colors.onSurfaceVariant,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Refresh claims',
+                                        onPressed: _refresh,
+                                        icon: const Icon(Icons.refresh_rounded),
+                                        color: colors.primary,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    isWide ? 24 : 16,
+                                    18,
+                                    isWide ? 24 : 16,
+                                    0,
+                                  ),
+                                  child: _searchField(),
+                                ),
+                              ),
+                              SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: EdgeInsets.fromLTRB(
+                                    isWide ? 24 : 16,
+                                    12,
+                                    isWide ? 24 : 16,
+                                    12,
+                                  ),
+                                  child: _buildTabShell(
+                                    pendingCount: ongoingList.length,
+                                    historyCount: historyList.length,
+                                    trackingCount: trackingList.length,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            body: TabBarView(
+                              controller: _tabController,
+                              children: [
+                                _claimListView(ongoingList, true),
+                                _claimListView(historyList, false),
+                                _trackingListView(trackingList),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -1139,7 +1147,6 @@ class _MembersClaimsPageState extends State<MembersClaimsPage>
         message: ongoing
             ? 'Your active requests will appear here after submission.'
             : 'Completed or rejected claims will show up here.',
-        onSubmit: ongoing ? _openSubmitSheet : null,
       );
     }
 
@@ -1167,7 +1174,6 @@ class _MembersClaimsPageState extends State<MembersClaimsPage>
         icon: Icons.track_changes_rounded,
         title: 'No claims to track',
         message: 'Submit a claim to start tracking its progress here.',
-        onSubmit: _openSubmitSheet,
       );
     }
 
@@ -1264,7 +1270,6 @@ class _MembersClaimsPageState extends State<MembersClaimsPage>
     required IconData icon,
     required String title,
     required String message,
-    VoidCallback? onSubmit,
   }) {
     final colors = Theme.of(context).colorScheme;
     return _wrapWithRefreshAndNav(
@@ -1324,14 +1329,6 @@ class _MembersClaimsPageState extends State<MembersClaimsPage>
                         color: colors.onSurfaceVariant,
                       ),
                     ),
-                    if (onSubmit != null) ...[
-                      const SizedBox(height: 20),
-                      FilledButton.icon(
-                        onPressed: onSubmit,
-                        icon: const Icon(Icons.add_rounded),
-                        label: const Text('Submit a claim'),
-                      ),
-                    ],
                   ],
                 ),
               ),

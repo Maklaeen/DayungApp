@@ -3,20 +3,21 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart' as ll;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:capstone_app/data/ph_address_data.dart';
+import 'package:capstone_app/shared/dayung_map_attribution.dart';
 import 'package:capstone_app/utils/input_safety.dart';
 import 'package:capstone_app/utils/supabase_storage.dart';
 
 const Color kPrimary = Color(0xFF0D47A1);
 const Color kPrimaryDark = Color(0xFF083366);
 const Color kNeutralText = Color(0xFF1F2937);
-const Color kSubtleText = Color(0xFF4B5563);
 const double kRadius = 18;
 
 class SubmitClaimForm extends StatefulWidget {
@@ -44,10 +45,6 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
   String? _deathCertOrigName;
   double? _vigilLat;
   double? _vigilLng;
-  String? _pickedVigilRegion;
-  String? _pickedVigilProvince;
-  String? _pickedVigilCity;
-  String? _pickedVigilBarangay;
   // ADD: valid ID state
   File? _validIdFile;
   Uint8List? _validIdBytes;
@@ -85,47 +82,66 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
     super.dispose();
   }
 
-  Future<String?> _reverseViaNominatim(double lat, double lng) async {
+  Future<_ClaimAddressPickResult?> _reverseViaNominatim(
+    double lat,
+    double lng,
+  ) async {
     try {
       final url =
           'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lng&zoom=18&addressdetails=1';
-      final resp = await http.get(
+      final response = await http.get(
         Uri.parse(url),
         headers: {'User-Agent': 'capstone-app/1.0'},
       );
-      if (resp.statusCode != 200) return null;
-      final data = json.decode(resp.body);
-      final a = (data['address'] ?? {}) as Map;
+      if (response.statusCode != 200) return null;
+      final data = json.decode(response.body);
+      if (data is! Map) return null;
+      final address = data['address'];
+      if (address is! Map) return null;
       final street = _firstNonEmpty([
-        a['road'],
-        a['residential'],
-        a['pedestrian'],
-        a['path'],
+        address['road'],
+        address['residential'],
+        address['pedestrian'],
+        address['path'],
       ]);
-      final block = _firstNonEmpty([a['block'], a['quarter']]);
-      final purok = _firstNonEmpty([
-        a['neighbourhood'],
-        a['hamlet'],
-        a['subdivision'],
+      final barangay = _firstNonEmpty([
+        address['suburb'],
+        address['quarter'],
+        address['neighbourhood'],
+        address['barangay'],
       ]);
-      final barangay = _firstNonEmpty([a['suburb'], a['barangay']]);
       final city = _firstNonEmpty([
-        a['city'],
-        a['municipality'],
-        a['town'],
-        a['village'],
+        address['city'],
+        address['municipality'],
+        address['town'],
+        address['village'],
       ]);
-      final province = _firstNonEmpty([a['state'], a['province']]);
+      final province = _firstNonEmpty([
+        address['province'],
+        address['state_district'],
+      ]);
+      final region = _firstNonEmpty([address['state'], address['region']]);
 
       final parts = [
         if (street != null) street,
-        if (block != null) block,
-        if (purok != null) purok,
         if (barangay != null) barangay,
         if (city != null) city,
         if (province != null) province,
-      ];
-      return parts.where((e) => e.trim().isNotEmpty).join(', ');
+        if (region != null) region,
+      ].toSet();
+      final rawText = parts.join(', ').trim().isEmpty
+          ? (data['display_name'] ?? '').toString().trim()
+          : parts.join(', ');
+      if (rawText.isEmpty) return null;
+      return _ClaimAddressPickResult(
+        rawText: rawText,
+        latitude: lat,
+        longitude: lng,
+        region: region,
+        province: province,
+        city: city,
+        barangay: barangay,
+      );
     } catch (_) {
       return null;
     }
@@ -197,148 +213,109 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
     });
   }
 
-  Future<Map<String, double>?> _geocodeVigilAddress(
-    String? barangay,
-    String? city,
-    String? province,
-  ) async {
-    final cleanBarangay = barangay
-        ?.replaceAll(RegExp(r'\s*\(.*?\)'), '')
-        .trim();
-    final cleanCity = city?.trim();
-    final cleanProvince = province?.trim();
-
-    final addressVariants = [
-      [
-        if (cleanBarangay != null && cleanBarangay.isNotEmpty) cleanBarangay,
-        if (cleanCity != null && cleanCity.isNotEmpty) cleanCity,
-        if (cleanProvince != null && cleanProvince.isNotEmpty) cleanProvince,
-        'Philippines',
-      ].join(', '),
-      [
-        if (cleanCity != null && cleanCity.isNotEmpty) cleanCity,
-        if (cleanProvince != null && cleanProvince.isNotEmpty) cleanProvince,
-        'Philippines',
-      ].join(', '),
-    ];
-
-    for (final address in addressVariants) {
-      if (address.trim().isEmpty) continue;
+  Future<_ClaimAddressPickResult> _resolveVigilLocation(ll.LatLng point) async {
+    if (!kIsWeb) {
       try {
-        final locations = await locationFromAddress(address);
-        if (locations.isNotEmpty) {
-          return {
-            'lat': locations.first.latitude,
-            'lng': locations.first.longitude,
-          };
-        }
-      } catch (_) {}
-    }
-
-    for (final address in addressVariants) {
-      if (address.trim().isEmpty) continue;
-      try {
-        final url =
-            'https://nominatim.openstreetmap.org/search?format=json&q=${Uri.encodeComponent(address)}&countrycodes=ph&limit=1&addressdetails=1';
-        final resp = await http.get(
-          Uri.parse(url),
-          headers: {'User-Agent': 'capstone-app/1.0'},
+        final placemarks = await placemarkFromCoordinates(
+          point.latitude,
+          point.longitude,
         );
-        if (resp.statusCode != 200) continue;
-
-        final data = json.decode(resp.body);
-        if (data is List && data.isNotEmpty) {
-          final lat = double.tryParse(data[0]['lat']?.toString() ?? '');
-          final lng = double.tryParse(data[0]['lon']?.toString() ?? '');
-          if (lat != null && lng != null) {
-            return {'lat': lat, 'lng': lng};
+        if (placemarks.isNotEmpty) {
+          final placemark = placemarks.first;
+          final street = (placemark.street ?? '').trim();
+          final barangay = (placemark.subLocality ?? '').trim();
+          final city = (placemark.locality ?? '').trim();
+          final province = (placemark.subAdministrativeArea ?? '').trim();
+          final region = (placemark.administrativeArea ?? '').trim();
+          final parts = [
+            street,
+            barangay,
+            city,
+            province,
+            region,
+          ].where((part) => part.isNotEmpty).toSet();
+          if (parts.isNotEmpty) {
+            return _ClaimAddressPickResult(
+              rawText: parts.join(', '),
+              latitude: point.latitude,
+              longitude: point.longitude,
+              region: region.isEmpty ? null : region,
+              province: province.isEmpty ? null : province,
+              city: city.isEmpty ? null : city,
+              barangay: barangay.isEmpty ? null : barangay,
+            );
           }
         }
       } catch (_) {}
     }
 
-    return null;
+    final result = await _reverseViaNominatim(point.latitude, point.longitude);
+    if (result != null) return result;
+
+    return _ClaimAddressPickResult(
+      rawText:
+          '${point.latitude.toStringAsFixed(6)}, ${point.longitude.toStringAsFixed(6)}',
+      latitude: point.latitude,
+      longitude: point.longitude,
+      addressResolved: false,
+    );
   }
 
   Future<void> _openVigilLocationPicker() async {
-    final result = await showModalBottomSheet<_ClaimAddressPickResult>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => _ClaimAddressPickerSheet(
-        onUseMyLocation: () async {
-          await _pickVigilLocation();
-          if (!ctx.mounted) return;
-          Navigator.pop(
-            ctx,
-            _ClaimAddressPickResult(
-              rawText: _vigilAddress ?? '',
-              region: _pickedVigilRegion,
-              province: _pickedVigilProvince,
-              city: _pickedVigilCity,
-              barangay: _pickedVigilBarangay,
-            ),
-          );
-        },
-        initialRegion: _pickedVigilRegion,
-        initialProvince: _pickedVigilProvince,
-        initialCity: _pickedVigilCity,
-        initialBarangay: _pickedVigilBarangay,
+    final initialPosition = _vigilLat == null || _vigilLng == null
+        ? null
+        : ll.LatLng(_vigilLat!, _vigilLng!);
+    final result = await Navigator.of(context).push<_ClaimAddressPickResult>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _ClaimAddressPickerScreen(
+          initialPosition: initialPosition,
+          initialAddress: _vigilAddress,
+          onUseMyLocation: _pickVigilLocation,
+          onResolveLocation: _resolveVigilLocation,
+        ),
       ),
     );
 
-    if (!mounted) return;
-    if (result == null || result.rawText.trim().isEmpty) return;
-
-    final geocoded = await _geocodeVigilAddress(
-      result.barangay,
-      result.city,
-      result.province,
-    );
-
-    if (!mounted) return;
+    if (!mounted || result == null) return;
 
     setState(() {
       _vigilAddress = result.rawText;
       _vigilBarangay = result.barangay ?? result.city;
-      _pickedVigilRegion = result.region;
-      _pickedVigilProvince = result.province;
-      _pickedVigilCity = result.city;
-      _pickedVigilBarangay = result.barangay;
-      _vigilLat = geocoded?['lat'];
-      _vigilLng = geocoded?['lng'];
+      _vigilLat = result.latitude;
+      _vigilLng = result.longitude;
     });
 
-    if (geocoded == null) {
+    if (!result.addressResolved) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Address saved, but exact coordinates could not be determined.',
+            'Location saved by coordinates; address lookup was unavailable.',
           ),
         ),
       );
     }
   }
 
-  Future<void> _pickVigilLocation() async {
-    if (_locating) return;
+  Future<ll.LatLng?> _pickVigilLocation() async {
+    if (_locating) return null;
     setState(() => _locating = true);
     try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        throw StateError('Location services are turned off.');
+      }
+
       var perm = await Geolocator.checkPermission();
-      if (perm == LocationPermission.denied ||
-          perm == LocationPermission.deniedForever) {
+      if (perm == LocationPermission.denied) {
         perm = await Geolocator.requestPermission();
       }
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
-        if (!mounted) return;
+        if (!mounted) return null;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Location permission denied.')),
         );
-        return;
+        return null;
       }
 
       final pos = await Geolocator.getCurrentPosition(
@@ -346,70 +323,14 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
           accuracy: LocationAccuracy.high,
         ),
       );
-
-      String? composed;
-      String? street;
-      String? barangay;
-      String? city;
-      String? province;
-
-      if (kIsWeb) {
-        composed = await _reverseViaNominatim(pos.latitude, pos.longitude);
-      } else {
-        try {
-          final placemarks = await placemarkFromCoordinates(
-            pos.latitude,
-            pos.longitude,
-          );
-          if (placemarks.isNotEmpty) {
-            final p = placemarks.first;
-            street = (p.street ?? '').trim();
-            barangay = (p.subLocality ?? '').trim();
-            city = (p.locality ?? '').trim();
-            province = (p.administrativeArea ?? '').trim();
-            composed = [
-              if (street.isNotEmpty) street,
-              if (barangay.isNotEmpty) barangay,
-              if (city.isNotEmpty) city,
-              if (province.isNotEmpty) province,
-            ].join(', ');
-          }
-        } catch (_) {}
-
-        final needsFallback =
-            composed == null ||
-            composed.isEmpty ||
-            composed.contains('+') ||
-            (barangay == null || barangay.isEmpty) ||
-            (street == null || street.isEmpty);
-
-        if (needsFallback) {
-          final nominatim = await _reverseViaNominatim(
-            pos.latitude,
-            pos.longitude,
-          );
-          if (nominatim != null && nominatim.isNotEmpty) composed = nominatim;
-        }
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _vigilLat = pos.latitude;
-        _vigilLng = pos.longitude;
-        _vigilAddress = composed ?? '(${pos.latitude}, ${pos.longitude})';
-        _vigilBarangay = barangay?.isNotEmpty == true ? barangay : city;
-        _pickedVigilRegion = 'Mindanao';
-        _pickedVigilProvince = province?.isNotEmpty == true ? province : null;
-        _pickedVigilCity = city?.isNotEmpty == true ? city : null;
-        _pickedVigilBarangay = barangay?.isNotEmpty == true
-            ? barangay
-            : _vigilBarangay;
-      });
+      return ll.LatLng(pos.latitude, pos.longitude);
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Failed to get location: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to get location: $e')));
+      }
+      return null;
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -442,7 +363,6 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
         'claims/$claimId/death_cert_${DateTime.now().millisecondsSinceEpoch}.$ext';
 
     try {
-
       final storedPath = await storage
           .from(bucket)
           .uploadBinary(
@@ -450,7 +370,6 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
             bytes,
             fileOptions: FileOptions(contentType: mime, upsert: false),
           );
-
 
       return buildStorageRef(bucket, fileName);
     } on StorageException {
@@ -633,8 +552,7 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
                   : 0);
         }
       }
-    } catch (e) {
-    }
+    } catch (e) {}
 
     setState(() => _submitting = true);
     try {
@@ -746,104 +664,71 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
     int minLines = 1,
     bool readOnly = false,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+    return TextFormField(
+      controller: controller,
+      inputFormatters: inputFormatters,
+      maxLines: maxLines,
+      minLines: minLines,
+      textInputAction: TextInputAction.next,
+      readOnly: readOnly,
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon, size: 20),
       ),
-      child: TextFormField(
-        controller: controller,
-        inputFormatters: inputFormatters,
-        maxLines: maxLines,
-        minLines: minLines,
-        textInputAction: TextInputAction.next,
-        readOnly: readOnly,
-        decoration: InputDecoration(
-          labelText: label,
-          prefixIcon: Icon(icon, color: kPrimaryDark, size: 20),
-          border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 16,
-          ),
-          labelStyle: TextStyle(
-            color: Colors.grey.shade600,
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-        validator: validator,
-      ),
+      validator: validator,
     );
   }
 
   Widget _buildModernDropdown() {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
-      ),
-      child: DropdownButtonFormField<String>(
-        initialValue: _selectedDeceasedType,
-        items: const [
-          DropdownMenuItem(value: 'member', child: Text('This Member')),
-          DropdownMenuItem(value: 'beneficiary', child: Text('Beneficiary')),
-        ],
-        onChanged: (v) {
-          setState(() {
-            _selectedDeceasedType = v;
-            if (v != 'beneficiary') {
-              _selectedBeneficiaryId = null;
-            }
-          });
-        },
-        decoration: const InputDecoration(
-          border: InputBorder.none,
-          contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          labelText: 'Who passed away?',
-        ),
-        validator: (v) {
-          if (v == null || v.isEmpty) {
-            return 'Please select who passed away';
+    return DropdownButtonFormField<String>(
+      initialValue: _selectedDeceasedType,
+      items: const [
+        DropdownMenuItem(value: 'member', child: Text('This Member')),
+        DropdownMenuItem(value: 'beneficiary', child: Text('Beneficiary')),
+      ],
+      onChanged: (v) {
+        setState(() {
+          _selectedDeceasedType = v;
+          if (v != 'beneficiary') {
+            _selectedBeneficiaryId = null;
           }
-          return null;
-        },
+        });
+      },
+      decoration: const InputDecoration(
+        labelText: 'Who passed away?',
+        prefixIcon: Icon(Icons.people_outline_rounded),
       ),
+      validator: (v) {
+        if (v == null || v.isEmpty) {
+          return 'Please select who passed away';
+        }
+        return null;
+      },
     );
   }
 
   Widget _buildBeneficiaryDropdown() {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+    return DropdownButtonFormField<int>(
+      initialValue: _selectedBeneficiaryId,
+      items: _beneficiaries
+          .map(
+            (beneficiary) => DropdownMenuItem<int>(
+              value: beneficiary['id'] as int,
+              child: Text(beneficiary['full_name']?.toString() ?? ''),
+            ),
+          )
+          .toList(),
+      onChanged: (id) => setState(() => _selectedBeneficiaryId = id),
+      decoration: const InputDecoration(
+        labelText: 'Beneficiary name',
+        prefixIcon: Icon(Icons.person_outline_rounded),
       ),
-      child: DropdownButtonFormField<int>(
-        initialValue: _selectedBeneficiaryId,
-        items: _beneficiaries
-            .map(
-              (beneficiary) => DropdownMenuItem<int>(
-                value: beneficiary['id'] as int,
-                child: Text(beneficiary['full_name']?.toString() ?? ''),
-              ),
-            )
-            .toList(),
-        onChanged: (id) => setState(() => _selectedBeneficiaryId = id),
-        decoration: const InputDecoration(
-          border: InputBorder.none,
-          contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          labelText: 'Beneficiary name',
-        ),
-        validator: (id) {
-          if (_selectedDeceasedType == 'beneficiary' && id == null) {
-            return 'Please select a beneficiary';
-          }
-          return null;
-        },
-      ),
+      validator: (id) {
+        if (_selectedDeceasedType == 'beneficiary' && id == null) {
+          return 'Please select a beneficiary';
+        }
+        return null;
+      },
     );
   }
 
@@ -856,49 +741,42 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
         ? _selectedClaimantBeneficiaryId
         : null;
 
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+    return DropdownButtonFormField<int>(
+      initialValue: selectedClaimantId,
+      items: eligibleClaimants
+          .map(
+            (beneficiary) => DropdownMenuItem<int>(
+              value: beneficiary['id'] as int,
+              child: Text(beneficiary['full_name']?.toString() ?? ''),
+            ),
+          )
+          .toList(),
+      onChanged: (id) => setState(() => _selectedClaimantBeneficiaryId = id),
+      decoration: InputDecoration(
+        labelText: 'Name for claimant',
+        hintText: eligibleClaimants.isEmpty
+            ? 'No eligible beneficiaries'
+            : null,
+        prefixIcon: const Icon(Icons.person_outline_rounded),
       ),
-      child: DropdownButtonFormField<int>(
-        initialValue: selectedClaimantId,
-        items: eligibleClaimants
-            .map(
-              (beneficiary) => DropdownMenuItem<int>(
-                value: beneficiary['id'] as int,
-                child: Text(beneficiary['full_name']?.toString() ?? ''),
-              ),
-            )
-            .toList(),
-        onChanged: (id) => setState(() => _selectedClaimantBeneficiaryId = id),
-        decoration: InputDecoration(
-          border: InputBorder.none,
-          contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          labelText: 'Name for Claimant',
-          hintText: eligibleClaimants.isEmpty
-              ? 'No eligible beneficiaries'
-              : null,
-        ),
-        validator: (id) {
-          if (id == null) {
-            return eligibleClaimants.isEmpty
-                ? 'No eligible beneficiary is available to act as claimant'
-                : 'Please select a claimant';
-          }
-          return null;
-        },
-      ),
+      validator: (id) {
+        if (id == null) {
+          return eligibleClaimants.isEmpty
+              ? 'No eligible beneficiary is available to act as claimant'
+              : 'Please select a claimant';
+        }
+        return null;
+      },
     );
   }
 
   Widget _buildModernDateField() {
+    final colors = Theme.of(context).colorScheme;
     return Container(
       decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: InkWell(
         onTap: _submitting
@@ -915,12 +793,16 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
                   setState(() => _dateOfDeath = picked);
                 }
               },
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
           child: Row(
             children: [
-              Icon(Icons.calendar_today_rounded, color: kPrimaryDark, size: 20),
+              Icon(
+                Icons.calendar_today_rounded,
+                color: colors.primary,
+                size: 20,
+              ),
               const SizedBox(width: 12),
               Text(
                 _dateOfDeath == null
@@ -929,12 +811,12 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
                 style: TextStyle(
                   fontSize: 14,
                   color: _dateOfDeath == null
-                      ? Colors.grey.shade600
-                      : kNeutralText,
+                      ? colors.onSurfaceVariant
+                      : colors.onSurface,
                 ),
               ),
               const Spacer(),
-              Icon(Icons.arrow_drop_down, color: Colors.grey.shade600),
+              Icon(Icons.arrow_drop_down, color: colors.onSurfaceVariant),
             ],
           ),
         ),
@@ -943,6 +825,7 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
   }
 
   Widget _buildModernFileUpload() {
+    final colors = Theme.of(context).colorScheme;
     Widget? previewWidget;
     if (_deathCertBytes != null && _deathCertOrigName != null) {
       final ext = _deathCertOrigName!.split('.').last.toLowerCase();
@@ -1011,23 +894,23 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
     }
     return Container(
       decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           InkWell(
             onTap: _submitting ? null : _pickDeathCert,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
               child: Row(
                 children: [
                   Icon(
                     Icons.attach_file_rounded,
-                    color: kPrimaryDark,
+                    color: colors.primary,
                     size: 20,
                   ),
                   const SizedBox(width: 12),
@@ -1039,8 +922,8 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
                       style: TextStyle(
                         fontSize: 14,
                         color: _deathCertOrigName == null
-                            ? Colors.grey.shade600
-                            : kNeutralText,
+                            ? colors.onSurfaceVariant
+                            : colors.onSurface,
                       ),
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -1054,7 +937,7 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
                       }),
                       icon: Icon(
                         Icons.close,
-                        color: Colors.grey.shade600,
+                        color: colors.onSurfaceVariant,
                         size: 18,
                       ),
                       padding: EdgeInsets.zero,
@@ -1079,6 +962,7 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
 
   // ADD: valid ID upload widget
   Widget _buildValidIdUpload() {
+    final colors = Theme.of(context).colorScheme;
     Widget? previewWidget;
     if (_validIdBytes != null && _validIdOrigName != null) {
       final ext = _validIdOrigName!.split('.').last.toLowerCase();
@@ -1146,21 +1030,21 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
     }
     return Container(
       decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           InkWell(
             onTap: _submitting ? null : _pickValidId,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
               child: Row(
                 children: [
-                  Icon(Icons.perm_identity, color: kPrimaryDark, size: 20),
+                  Icon(Icons.perm_identity, color: colors.primary, size: 20),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
@@ -1170,8 +1054,8 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
                       style: TextStyle(
                         fontSize: 14,
                         color: _validIdOrigName == null
-                            ? Colors.grey.shade600
-                            : kNeutralText,
+                            ? colors.onSurfaceVariant
+                            : colors.onSurface,
                       ),
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -1185,7 +1069,7 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
                       }),
                       icon: Icon(
                         Icons.close,
-                        color: Colors.grey.shade600,
+                        color: colors.onSurfaceVariant,
                         size: 18,
                       ),
                       padding: EdgeInsets.zero,
@@ -1210,6 +1094,7 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
 
   Widget _buildModernVigilLocation() {
     final disabled = _submitting || _locating;
+    final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1220,26 +1105,26 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
-              color: Colors.grey.shade700,
+              color: colors.onSurfaceVariant,
             ),
           ),
         ),
         Container(
           decoration: BoxDecoration(
-            color: Colors.grey.shade50,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.grey.shade200),
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.outlineVariant),
           ),
           child: InkWell(
             onTap: disabled ? null : _openVigilLocationPicker,
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
               child: Row(
                 children: [
                   Icon(
                     Icons.location_on_outlined,
-                    color: _locating ? Colors.orange : kPrimaryDark,
+                    color: _locating ? Colors.orange : colors.primary,
                     size: 20,
                   ),
                   const SizedBox(width: 12),
@@ -1260,8 +1145,8 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
                         color: _locating
                             ? Colors.orange
                             : (_vigilAddress == null
-                                  ? Colors.grey.shade600
-                                  : kNeutralText),
+                                  ? colors.onSurfaceVariant
+                                  : colors.onSurface),
                       ),
                     ),
                   ),
@@ -1279,7 +1164,7 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
                   else
                     Icon(
                       Icons.arrow_forward_ios_rounded,
-                      color: Colors.grey.shade600,
+                      color: colors.onSurfaceVariant,
                       size: 16,
                     ),
                 ],
@@ -1348,166 +1233,98 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      child: Column(
-        children: [
-          // Modern Header with gradient
-          Container(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF1E40AF), Color(0xFF3B82F6)],
-              ),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.description_outlined,
-                    size: 20,
-                    color: Colors.white,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Text(
-                    'New Claim',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      fontFamily: 'Montserrat',
-                      color: Colors.white,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                ),
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(
-                      Icons.close_rounded,
-                      color: Colors.white,
-                      size: 20,
-                    ),
-                    padding: const EdgeInsets.all(8),
-                    constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          // Form Content
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Description
-                    _buildModernField(
-                      controller: _desc,
-                      label: 'Description (optional)',
-                      icon: Icons.notes_rounded,
-                      inputFormatters: AppInputSecurity.multiLineFormatters(
-                        maxLength: 500,
-                      ),
-                      validator: (v) => AppInputSecurity.validateSafeText(
-                        v,
-                        fieldName: 'Description',
-                        required: false,
-                        maxLength: 500,
-                        allowNewLines: true,
-                      ),
-                      maxLines: 3,
-                      minLines: 2,
-                    ),
-                    const SizedBox(height: 16),
-
-                    // Who passed away?
-                    _buildModernDropdown(),
-                    const SizedBox(height: 16),
-                    if (_selectedDeceasedType == 'beneficiary') ...[
-                      _buildBeneficiaryDropdown(),
-                      const SizedBox(height: 16),
-                    ],
-
-                    // Date of Death
-                    _buildModernDateField(),
-                    const SizedBox(height: 16),
-
-                    // Death Certificate
-                    _buildModernFileUpload(),
-                    const SizedBox(height: 16),
-
-                    // ADD: Valid ID
-                    if (_selectedDeceasedType == 'member')
-                      _buildClaimantBeneficiaryDropdown()
-                    else
-                      _buildModernField(
-                        controller: _claimantName,
-                        label: 'Name for Claimant:',
-                        icon: Icons.person_outline,
-                        readOnly: true,
-                        validator: (value) => AppInputSecurity.validateSafeText(
-                          value,
-                          fieldName: 'Claimant name',
-                          required: true,
-                          maxLength: 120,
-                        ),
-                      ),
-                    const SizedBox(height: 16),
-                    _buildValidIdUpload(),
-                    const SizedBox(height: 16),
-
-                    // Vigil Location
-                    _buildModernVigilLocation(),
-                    const SizedBox(height: 20),
-
-                    // Submit Button
-                    _buildModernSubmitButton(),
-                    const SizedBox(height: 14),
-
-                    // Cancel
-                    TextButton.icon(
-                      onPressed: _submitting
-                          ? null
-                          : () => Navigator.pop(context),
-                      icon: const Icon(Icons.close),
-                      label: const Text(
-                        'Cancel',
-                        style: TextStyle(
-                          fontFamily: 'OpenSans',
-                          fontWeight: FontWeight.w600,
-                        ),
+    final colors = Theme.of(context).colorScheme;
+    return SafeArea(
+      top: false,
+      child: Container(
+        color: colors.surface,
+        child: Column(
+          children: [
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 720),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                    child: Form(
+                      key: _formKey,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildModernField(
+                            controller: _desc,
+                            label: 'Description (optional)',
+                            icon: Icons.notes_rounded,
+                            inputFormatters:
+                                AppInputSecurity.multiLineFormatters(
+                                  maxLength: 500,
+                                ),
+                            validator: (v) => AppInputSecurity.validateSafeText(
+                              v,
+                              fieldName: 'Description',
+                              required: false,
+                              maxLength: 500,
+                              allowNewLines: true,
+                            ),
+                            maxLines: 3,
+                            minLines: 2,
+                          ),
+                          const SizedBox(height: 16),
+                          _buildModernDropdown(),
+                          const SizedBox(height: 16),
+                          if (_selectedDeceasedType == 'beneficiary') ...[
+                            _buildBeneficiaryDropdown(),
+                            const SizedBox(height: 16),
+                          ],
+                          _buildModernDateField(),
+                          const SizedBox(height: 16),
+                          _buildModernFileUpload(),
+                          const SizedBox(height: 16),
+                          if (_selectedDeceasedType == 'member')
+                            _buildClaimantBeneficiaryDropdown()
+                          else
+                            _buildModernField(
+                              controller: _claimantName,
+                              label: 'Name for Claimant',
+                              icon: Icons.person_outline,
+                              readOnly: true,
+                              validator: (value) =>
+                                  AppInputSecurity.validateSafeText(
+                                    value,
+                                    fieldName: 'Claimant name',
+                                    required: true,
+                                    maxLength: 120,
+                                  ),
+                            ),
+                          const SizedBox(height: 16),
+                          _buildValidIdUpload(),
+                          const SizedBox(height: 16),
+                          _buildModernVigilLocation(),
+                          const SizedBox(height: 20),
+                          _buildModernSubmitButton(),
+                          const SizedBox(height: 8),
+                          TextButton.icon(
+                            onPressed: _submitting
+                                ? null
+                                : () => Navigator.pop(context),
+                            icon: const Icon(Icons.close),
+                            label: const Text(
+                              'Cancel',
+                              style: TextStyle(
+                                fontFamily: 'OpenSans',
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1515,444 +1332,512 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
 
 class _ClaimAddressPickResult {
   final String rawText;
+  final double latitude;
+  final double longitude;
   final String? region;
   final String? province;
   final String? city;
   final String? barangay;
+  final bool addressResolved;
 
   const _ClaimAddressPickResult({
     required this.rawText,
+    required this.latitude,
+    required this.longitude,
     this.region,
     this.province,
     this.city,
     this.barangay,
+    this.addressResolved = true,
   });
 }
 
-class _ClaimAddressPickerSheet extends StatefulWidget {
-  final Future<void> Function() onUseMyLocation;
-  final String? initialRegion;
-  final String? initialProvince;
-  final String? initialCity;
-  final String? initialBarangay;
+class _VigilLocationSearchResult {
+  final String label;
+  final ll.LatLng position;
 
-  const _ClaimAddressPickerSheet({
+  const _VigilLocationSearchResult({
+    required this.label,
+    required this.position,
+  });
+}
+
+class _ClaimAddressPickerScreen extends StatefulWidget {
+  final ll.LatLng? initialPosition;
+  final String? initialAddress;
+  final Future<ll.LatLng?> Function() onUseMyLocation;
+  final Future<_ClaimAddressPickResult> Function(ll.LatLng point)
+  onResolveLocation;
+
+  const _ClaimAddressPickerScreen({
+    required this.initialPosition,
+    required this.initialAddress,
     required this.onUseMyLocation,
-    this.initialRegion,
-    this.initialProvince,
-    this.initialCity,
-    this.initialBarangay,
+    required this.onResolveLocation,
   });
 
   @override
-  State<_ClaimAddressPickerSheet> createState() =>
-      _ClaimAddressPickerSheetState();
+  State<_ClaimAddressPickerScreen> createState() =>
+      _ClaimAddressPickerScreenState();
 }
 
-class _ClaimAddressPickerSheetState extends State<_ClaimAddressPickerSheet> {
-  String? _region;
-  String? _province;
-  String? _city;
-  String? _barangay;
-  String _barangaySearch = '';
+class _ClaimAddressPickerScreenState extends State<_ClaimAddressPickerScreen> {
+  static const _defaultPosition = ll.LatLng(7.0731, 125.6128);
+  final _mapController = MapController();
+  final _searchController = TextEditingController();
+  late final ValueNotifier<ll.LatLng> _selected;
+  List<_VigilLocationSearchResult> _searchResults = [];
+  String? _searchError;
+  String? _selectedPlaceLabel;
   bool _locating = false;
-
-  int get _stepIndex {
-    if (_region == null) return 0;
-    if (_province == null) return 1;
-    if (_city == null) return 2;
-    return 3;
-  }
+  bool _searching = false;
+  bool _resolving = false;
 
   @override
   void initState() {
     super.initState();
-    _region = widget.initialRegion;
-    _province = widget.initialProvince;
-    _city = widget.initialCity;
-    _barangay = widget.initialBarangay;
+    _selected = ValueNotifier(widget.initialPosition ?? _defaultPosition);
+    final initialAddress = widget.initialAddress?.trim();
+    _selectedPlaceLabel = initialAddress?.isNotEmpty == true
+        ? initialAddress
+        : null;
   }
 
-  List<Map<String, dynamic>> get _mindanaoProvinces {
-    return phProvinces.cast<Map<String, dynamic>>();
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _selected.dispose();
+    super.dispose();
   }
 
-  List<Map<String, dynamic>> get _citiesInProvince {
-    if (_province == null) return const [];
-    final province = _mindanaoProvinces.firstWhere(
-      (item) => item['name'] == _province,
-      orElse: () => <String, dynamic>{},
-    );
-    final rawCities = province['cities'];
-    if (rawCities is! List) return const [];
-    return rawCities.cast<Map<String, dynamic>>();
-  }
+  Future<void> _searchPlaces(String query) async {
+    final trimmedQuery = query.trim();
+    if (trimmedQuery.isEmpty || _searching) return;
 
-  List<String> get _barangaysInCity {
-    if (_city == null) return const [];
-    final city = _citiesInProvince.firstWhere(
-      (item) => item['name'] == _city,
-      orElse: () => <String, dynamic>{},
-    );
-    final rawBarangays = city['barangays'];
-    if (rawBarangays is! List) return const [];
-    return rawBarangays
-        .where(
-          (item) =>
-              item is String &&
-              item.trim().isNotEmpty &&
-              !RegExp(r'^[A-Z]$').hasMatch(item.trim()),
-        )
-        .cast<String>()
-        .toList();
-  }
-
-  void _goBackOneStep() {
+    FocusScope.of(context).unfocus();
     setState(() {
-      if (_stepIndex == 1) {
-        _region = null;
-        _province = null;
-        _city = null;
-        _barangay = null;
-      } else if (_stepIndex == 2) {
-        _province = null;
-        _city = null;
-        _barangay = null;
-      } else if (_stepIndex == 3) {
-        _city = null;
-        _barangay = null;
+      _searching = true;
+      _searchError = null;
+      _searchResults = [];
+    });
+
+    try {
+      final uri = Uri.https('nominatim.openstreetmap.org', '/search', {
+        'format': 'jsonv2',
+        'q': trimmedQuery,
+        'countrycodes': 'ph',
+        'limit': '5',
+      });
+      final response = await http.get(
+        uri,
+        headers: {'User-Agent': 'capstone-app/1.0'},
+      );
+      if (response.statusCode != 200) {
+        throw StateError('Place search returned ${response.statusCode}.');
       }
+
+      final decoded = json.decode(response.body);
+      if (decoded is! List) {
+        throw const FormatException('Unexpected place search response.');
+      }
+
+      final results = <_VigilLocationSearchResult>[];
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final latitude = double.tryParse(item['lat']?.toString() ?? '');
+        final longitude = double.tryParse(item['lon']?.toString() ?? '');
+        final label = item['display_name']?.toString().trim() ?? '';
+        if (latitude == null ||
+            longitude == null ||
+            label.isEmpty ||
+            latitude < -90 ||
+            latitude > 90 ||
+            longitude < -180 ||
+            longitude > 180) {
+          continue;
+        }
+        results.add(
+          _VigilLocationSearchResult(
+            label: label,
+            position: ll.LatLng(latitude, longitude),
+          ),
+        );
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _searchResults = results;
+        if (results.isEmpty) _searchError = 'No matching places found.';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _searchError = 'Could not search places right now. Try moving the pin.';
+      });
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  void _selectSearchResult(_VigilLocationSearchResult result) {
+    FocusScope.of(context).unfocus();
+    _selected.value = result.position;
+    _mapController.move(result.position, 17);
+    setState(() {
+      _selectedPlaceLabel = result.label;
+      _searchResults = [];
+      _searchError = null;
+      _searchController.clear();
     });
   }
 
-  String _composeAddress() {
-    return [
-      if (_barangay?.isNotEmpty == true) _barangay,
-      if (_city?.isNotEmpty == true) _city,
-      if (_province?.isNotEmpty == true) _province,
-      if (_region?.isNotEmpty == true) _region,
-    ].join(', ');
+  Future<void> _useMyLocation() async {
+    if (_locating) return;
+    setState(() => _locating = true);
+    try {
+      final position = await widget.onUseMyLocation();
+      if (!mounted || position == null) return;
+      _selected.value = position;
+      _mapController.move(position, 17);
+      setState(() => _selectedPlaceLabel = 'Current location');
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to get location: $error')));
+    } finally {
+      if (mounted) setState(() => _locating = false);
+    }
+  }
+
+  Future<void> _confirmLocation() async {
+    if (_resolving) return;
+    setState(() => _resolving = true);
+    try {
+      final result = await widget.onResolveLocation(_selected.value);
+      if (!mounted) return;
+      Navigator.of(context).pop(result);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not resolve this location: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _resolving = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.of(context).size;
+    final colors = Theme.of(context).colorScheme;
+    final size = MediaQuery.sizeOf(context);
 
-    return SafeArea(
-      child: SizedBox(
-        height: size.height * 0.75,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-              child: Row(
-                children: [
-                  const Text(
-                    'Set Vigil Location',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: kNeutralText,
+    return Scaffold(
+      backgroundColor: colors.surface,
+      body: Stack(
+        children: [
+          FlutterMap(
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: _selected.value,
+              initialZoom: widget.initialPosition == null ? 12 : 16,
+              minZoom: 5,
+              maxZoom: 20,
+              interactionOptions: const InteractionOptions(
+                flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+              ),
+              onPositionChanged: (camera, hasGesture) {
+                if (!hasGesture) return;
+                _selected.value = camera.center;
+                if (_selectedPlaceLabel != null) {
+                  setState(() => _selectedPlaceLabel = null);
+                }
+              },
+            ),
+            children: [
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'capstone_app',
+                panBuffer: 0,
+                keepBuffer: 1,
+                tileUpdateTransformer: TileUpdateTransformers.debounce(
+                  const Duration(milliseconds: 150),
+                ),
+              ),
+            ],
+          ),
+          IgnorePointer(
+            child: Center(
+              child: Transform.translate(
+                offset: const Offset(0, -22),
+                child: Icon(
+                  Icons.location_on_rounded,
+                  color: colors.primary,
+                  size: 50,
+                  shadows: [
+                    Shadow(
+                      color: Colors.black.withValues(alpha: 0.3),
+                      blurRadius: 8,
+                      offset: const Offset(0, 3),
                     ),
-                  ),
-                  const Spacer(),
-                  TextButton(
-                    onPressed: () => setState(() {
-                      _region = null;
-                      _province = null;
-                      _city = null;
-                      _barangay = null;
-                      _barangaySearch = '';
-                    }),
-                    child: const Text(
-                      'Reset',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: _ClaimVerticalTrail(
-                region: _region,
-                province: _province,
-                city: _city,
-                barangay: _barangay,
-                activeStep: _stepIndex,
-              ),
-            ),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    if (_stepIndex == 0) ...[
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: _locating
-                              ? null
-                              : () async {
-                                  setState(() => _locating = true);
-                                  await widget.onUseMyLocation();
-                                  if (mounted) {
-                                    setState(() => _locating = false);
-                                  }
-                                },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: kPrimary,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+          ),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Material(
+                              color: colors.surface,
+                              shape: const CircleBorder(),
+                              elevation: 3,
+                              child: IconButton(
+                                tooltip: 'Back',
+                                onPressed: () => Navigator.pop(context),
+                                icon: const Icon(Icons.arrow_back_rounded),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Material(
+                                color: colors.surface,
+                                borderRadius: BorderRadius.circular(18),
+                                elevation: 3,
+                                child: TextField(
+                                  controller: _searchController,
+                                  textInputAction: TextInputAction.search,
+                                  onSubmitted: _searchPlaces,
+                                  decoration: InputDecoration(
+                                    hintText: 'Search a place or address',
+                                    prefixIcon: const Icon(
+                                      Icons.search_rounded,
+                                    ),
+                                    suffixIcon: _searching
+                                        ? const Padding(
+                                            padding: EdgeInsets.all(14),
+                                            child: SizedBox(
+                                              width: 18,
+                                              height: 18,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            ),
+                                          )
+                                        : IconButton(
+                                            tooltip: 'Search places',
+                                            onPressed: () => _searchPlaces(
+                                              _searchController.text,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.arrow_forward_rounded,
+                                            ),
+                                          ),
+                                    border: InputBorder.none,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      vertical: 15,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_searchResults.isNotEmpty || _searchError != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10, left: 52),
+                            child: Material(
+                              color: colors.surface,
+                              borderRadius: BorderRadius.circular(16),
+                              elevation: 4,
+                              clipBehavior: Clip.antiAlias,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxHeight: size.height * 0.34,
+                                ),
+                                child: _searchResults.isEmpty
+                                    ? Padding(
+                                        padding: const EdgeInsets.all(16),
+                                        child: Text(
+                                          _searchError!,
+                                          style: TextStyle(
+                                            color: colors.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      )
+                                    : ListView.separated(
+                                        shrinkWrap: true,
+                                        padding: EdgeInsets.zero,
+                                        itemCount: _searchResults.length,
+                                        separatorBuilder: (_, _) => Divider(
+                                          height: 1,
+                                          color: colors.outlineVariant,
+                                        ),
+                                        itemBuilder: (context, index) {
+                                          final result = _searchResults[index];
+                                          return ListTile(
+                                            leading: Icon(
+                                              Icons.location_on_outlined,
+                                              color: colors.primary,
+                                            ),
+                                            title: Text(
+                                              result.label,
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                            onTap: () =>
+                                                _selectSearchResult(result),
+                                          );
+                                        },
+                                      ),
+                              ),
                             ),
                           ),
-                          icon: _locating
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 20,
+            bottom: 218,
+            child: SafeArea(
+              child: FloatingActionButton.small(
+                heroTag: 'claimLocationMyLocation',
+                tooltip: 'Use my current location',
+                onPressed: _locating ? null : _useMyLocation,
+                child: _locating
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.my_location_rounded),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: 0,
+            child: SafeArea(
+              top: false,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.16),
+                          blurRadius: 20,
+                          offset: const Offset(0, -4),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: colors.primaryContainer,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Icon(
+                                Icons.location_on_rounded,
+                                color: colors.primary,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Vigil location',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall
+                                        ?.copyWith(fontWeight: FontWeight.w800),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    _selectedPlaceLabel ??
+                                        'Move the map until the pin marks the exact place',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(
+                                          color: colors.onSurfaceVariant,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _resolving ? null : _confirmLocation,
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(52),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          icon: _resolving
                               ? const SizedBox(
                                   width: 18,
                                   height: 18,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      Colors.white,
-                                    ),
                                   ),
                                 )
-                              : const Icon(Icons.my_location_rounded),
+                              : const Icon(Icons.check_rounded),
                           label: Text(
-                            _locating
-                                ? 'Getting current location...'
-                                : 'Use My Current Location',
+                            _resolving
+                                ? 'Getting address...'
+                                : 'Confirm location',
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      const Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'Region',
-                          style: TextStyle(color: kSubtleText),
-                        ),
-                      ),
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('Mindanao'),
-                        trailing: const Icon(
-                          Icons.arrow_forward_ios_rounded,
-                          size: 16,
-                        ),
-                        onTap: () => setState(() {
-                          _region = 'Mindanao';
-                          _province = null;
-                          _city = null;
-                          _barangay = null;
-                        }),
-                      ),
-                    ],
-                    if (_stepIndex == 1) ...[
-                      _ClaimBackButton(onPressed: _goBackOneStep),
-                      const Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'Province',
-                          style: TextStyle(color: kSubtleText),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      ..._mindanaoProvinces.map((province) {
-                        final name = (province['name'] ?? '').toString();
-                        return ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(name),
-                          trailing: const Icon(
-                            Icons.arrow_forward_ios_rounded,
-                            size: 16,
-                          ),
-                          onTap: () => setState(() {
-                            _province = name;
-                            _city = null;
-                            _barangay = null;
-                          }),
-                        );
-                      }),
-                    ],
-                    if (_stepIndex == 2) ...[
-                      _ClaimBackButton(onPressed: _goBackOneStep),
-                      const Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          'City / Municipality',
-                          style: TextStyle(color: kSubtleText),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      ..._citiesInProvince.map((city) {
-                        final name = (city['name'] ?? '').toString().trim();
-                        if (name.isEmpty) {
-                          return const SizedBox.shrink();
-                        }
-                        return ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(name),
-                          trailing: const Icon(
-                            Icons.arrow_forward_ios_rounded,
-                            size: 16,
-                          ),
-                          onTap: () => setState(() {
-                            _city = name;
-                            _barangay = null;
-                          }),
-                        );
-                      }),
-                    ],
-                    if (_stepIndex == 3) ...[
-                      _ClaimBackButton(onPressed: _goBackOneStep),
-                      TextField(
-                        inputFormatters: AppInputSecurity.singleLineFormatters(
-                          maxLength: 80,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: 'Search barangay...',
-                          prefixIcon: const Icon(Icons.search),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
+                        const SizedBox(height: 6),
+                        const SizedBox(
+                          height: 14,
+                          child: DayungMapAttribution(
+                            alignment: Alignment.centerLeft,
                           ),
                         ),
-                        onChanged: (value) {
-                          setState(
-                            () => _barangaySearch =
-                                AppInputSecurity.sanitizeSearchQuery(value),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      RadioGroup<String>(
-                        groupValue: _barangay,
-                        onChanged: (value) {
-                          if (value == null) return;
-                          setState(() => _barangay = value);
-                          Navigator.pop(
-                            context,
-                            _ClaimAddressPickResult(
-                              rawText: _composeAddress(),
-                              region: _region,
-                              province: _province,
-                              city: _city,
-                              barangay: value,
-                            ),
-                          );
-                        },
-                        child: Column(
-                          children: _barangaysInCity
-                              .where(
-                                (name) => name.toLowerCase().contains(
-                                  _barangaySearch.toLowerCase(),
-                                ),
-                              )
-                              .map(
-                                (name) => RadioListTile<String>(
-                                  contentPadding: EdgeInsets.zero,
-                                  value: name,
-                                  title: Text(name),
-                                  activeColor: kPrimary,
-                                ),
-                              )
-                              .toList(),
-                        ),
-                      ),
-                    ],
-                  ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ClaimBackButton extends StatelessWidget {
-  final VoidCallback onPressed;
-
-  const _ClaimBackButton({required this.onPressed});
-
-  @override
-  Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: TextButton.icon(
-        onPressed: onPressed,
-        icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 14),
-        label: const Text('Back'),
-      ),
-    );
-  }
-}
-
-class _ClaimVerticalTrail extends StatelessWidget {
-  final String? region;
-  final String? province;
-  final String? city;
-  final String? barangay;
-  final int activeStep;
-
-  const _ClaimVerticalTrail({
-    required this.region,
-    required this.province,
-    required this.city,
-    required this.barangay,
-    required this.activeStep,
-  });
-
-  Widget _step(String label, String? value, bool active, bool showDivider) {
-    final highlight = value != null || active;
-    return Column(
-      children: [
-        Row(
-          children: [
-            Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(
-                color: highlight ? kPrimary : Colors.grey.shade300,
-                shape: BoxShape.circle,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                value == null ? label : '$label: $value',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: highlight ? kNeutralText : Colors.grey.shade500,
-                  fontWeight: highlight ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            ),
-          ],
-        ),
-        if (showDivider)
-          Container(
-            margin: const EdgeInsets.only(left: 4, top: 4, bottom: 4),
-            width: 2,
-            height: 16,
-            color: Colors.grey.shade300,
           ),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        _step('Region', region, activeStep == 0, true),
-        _step('Province', province, activeStep == 1, true),
-        _step('City', city, activeStep == 2, true),
-        _step('Barangay', barangay, activeStep == 3, false),
-      ],
+        ],
+      ),
     );
   }
 }

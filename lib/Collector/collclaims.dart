@@ -2,6 +2,7 @@ import 'package:capstone_app/ui/loading/page_skeleton.dart';
 import 'package:capstone_app/pages/submit_claim.dart';
 import 'package:capstone_app/utils/theme_surface.dart';
 import 'package:capstone_app/widgets/record_data_table.dart';
+import 'package:capstone_app/shared/claim_vigil_location_card.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -41,7 +42,7 @@ class _CollectorClaimsPageState extends State<CollectorClaimsPage> {
           : await sb
                 .from('claims')
                 .select(
-                  'id, title, description, status, date_submitted, user_id, dayung_unit_id',
+                  'id, title, description, status, date_submitted, user_id, dayung_unit_id, vigil_address, vigil_barangay, vigil_latitude, vigil_longitude',
                 )
                 .eq('dayung_unit_id', widget.dayungUnitId)
                 .eq('user_id', uid as Object)
@@ -97,49 +98,75 @@ class _CollectorClaimsPageState extends State<CollectorClaimsPage> {
                 layout: DayungSkeletonLayout.list,
                 itemCount: 3,
               )
-            : RefreshIndicator(
-                color: Theme.of(context).colorScheme.primary,
-                onRefresh: _load,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(
-                    parent: BouncingScrollPhysics(),
-                  ),
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 180),
-                  children: [
-                    Row(
+            : Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1280),
+                  child: RefreshIndicator(
+                    color: Theme.of(context).colorScheme.primary,
+                    onRefresh: _load,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(
+                        parent: BouncingScrollPhysics(),
+                      ),
+                      padding: const EdgeInsets.fromLTRB(20, 20, 20, 180),
                       children: [
-                        Expanded(
-                          child: Text(
-                            'My claims',
-                            style: TextStyle(
-                              color: Theme.of(context).colorScheme.onSurface,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 20,
-                              fontFamily: 'Montserrat',
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'My claims',
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurface,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 20,
+                                      fontFamily: 'Montserrat',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Track your submitted claims and their status.',
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Refresh claims',
-                          onPressed: _loading ? null : _load,
-                          icon: const Icon(Icons.refresh_rounded),
-                          style: IconButton.styleFrom(
-                            fixedSize: const Size(48, 48),
-                            backgroundColor: dayungSurface(context),
-                            foregroundColor: Theme.of(
-                              context,
-                            ).colorScheme.primary,
-                            side: BorderSide(color: dayungBorder(context)),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
+                            const SizedBox(width: 8),
+                            IconButton(
+                              tooltip: 'Refresh claims',
+                              onPressed: _loading ? null : _load,
+                              icon: const Icon(Icons.refresh_rounded),
+                              style: IconButton.styleFrom(
+                                fixedSize: const Size(48, 48),
+                                backgroundColor: dayungSurface(context),
+                                foregroundColor: Theme.of(
+                                  context,
+                                ).colorScheme.primary,
+                                side: BorderSide(color: dayungBorder(context)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
                             ),
-                          ),
+                          ],
                         ),
+                        const SizedBox(height: 16),
+                        if (_myClaims.isEmpty)
+                          _emptyState()
+                        else
+                          _claimsTable(),
                       ],
                     ),
-                    const SizedBox(height: 14),
-                    if (_myClaims.isEmpty) _emptyState() else _claimsTable(),
-                  ],
+                  ),
                 ),
               ),
       ),
@@ -154,7 +181,7 @@ class _CollectorClaimsPageState extends State<CollectorClaimsPage> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      backgroundColor: Colors.white,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
@@ -168,6 +195,41 @@ class _CollectorClaimsPageState extends State<CollectorClaimsPage> {
 
     _submittingModalOpen = false;
     if (result == true) await _load();
+  }
+
+  void _showClaimDetails(Map<String, dynamic> claim) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                (claim['title'] ?? 'Claim').toString(),
+                style: Theme.of(
+                  sheetContext,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                (claim['description'] ?? '').toString().trim().isEmpty
+                    ? 'No description provided.'
+                    : claim['description'].toString(),
+                style: Theme.of(sheetContext).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 18),
+              ClaimVigilLocationCard(claim: claim),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   // UI helpers
@@ -198,6 +260,7 @@ class _CollectorClaimsPageState extends State<CollectorClaimsPage> {
         DataColumn(label: Text('Description')),
         DataColumn(label: Text('Submitted')),
         DataColumn(label: Text('Status')),
+        DataColumn(label: Text('Details')),
       ],
       rows: _myClaims.map((claim) {
         final status = (claim['status'] ?? '').toString();
@@ -245,6 +308,14 @@ class _CollectorClaimsPageState extends State<CollectorClaimsPage> {
                     ),
                   ],
                 ),
+              ),
+            ),
+            DataCell(
+              IconButton(
+                tooltip: 'View claim details and vigil pin',
+                onPressed: () => _showClaimDetails(claim),
+                icon: const Icon(Icons.location_searching_rounded),
+                color: colors.primary,
               ),
             ),
           ],

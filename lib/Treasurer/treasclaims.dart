@@ -2,6 +2,7 @@ import 'package:capstone_app/pages/submit_claim.dart';
 import 'package:capstone_app/ui/loading/page_skeleton.dart';
 import 'package:capstone_app/utils/theme_surface.dart';
 import 'package:capstone_app/widgets/record_data_table.dart';
+import 'package:capstone_app/shared/claim_vigil_location_card.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -57,7 +58,7 @@ class _TreasurerClaimsPageState extends State<TreasurerClaimsPage> {
         final myRes = await sb
             .from('claims')
             .select(
-              'id, title, description, status, date_submitted, user_id, beneficiary_id, dayung_unit_id',
+              'id, title, description, status, date_submitted, user_id, beneficiary_id, dayung_unit_id, vigil_address, vigil_barangay, vigil_latitude, vigil_longitude',
             )
             .eq('dayung_unit_id', widget.dayungUnitId)
             .eq('user_id', uid as Object)
@@ -101,38 +102,45 @@ class _TreasurerClaimsPageState extends State<TreasurerClaimsPage> {
     }
   }
 
+  void _showClaimDetails(Map<String, dynamic> claim) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                (claim['title'] ?? 'Claim').toString(),
+                style: Theme.of(
+                  sheetContext,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                (claim['description'] ?? '').toString().trim().isEmpty
+                    ? 'No description provided.'
+                    : claim['description'].toString(),
+                style: Theme.of(sheetContext).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 18),
+              ClaimVigilLocationCard(claim: claim),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: dayungPageBackground(context),
-      appBar: AppBar(
-        backgroundColor: dayungPageBackground(context),
-        elevation: 0,
-        title: Text(
-          'Claims',
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurface,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh claims',
-            onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh_rounded),
-            style: IconButton.styleFrom(
-              fixedSize: const Size(52, 52),
-              backgroundColor: dayungSurface(context),
-              foregroundColor: Theme.of(context).colorScheme.primary,
-              side: BorderSide(color: dayungBorder(context)),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
       floatingActionButton: Padding(
         padding: const EdgeInsets.only(bottom: 88),
         child: FloatingActionButton.extended(
@@ -150,7 +158,7 @@ class _TreasurerClaimsPageState extends State<TreasurerClaimsPage> {
               context: context,
               isScrollControlled: true,
               showDragHandle: true,
-              backgroundColor: Colors.white,
+              backgroundColor: Theme.of(context).colorScheme.surface,
               shape: const RoundedRectangleBorder(
                 borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
               ),
@@ -173,82 +181,124 @@ class _TreasurerClaimsPageState extends State<TreasurerClaimsPage> {
               layout: DayungSkeletonLayout.list,
               itemCount: 3,
             )
-          : RefreshIndicator(
-              color: Theme.of(context).colorScheme.primary,
-              onRefresh: _load,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(
-                  parent: BouncingScrollPhysics(),
+          : Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1280),
+                child: RefreshIndicator(
+                  color: Theme.of(context).colorScheme.primary,
+                  onRefresh: _load,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 180),
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'My claims',
+                                  style: TextStyle(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurface,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 20,
+                                    fontFamily: 'Montserrat',
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Track and review submitted claims.',
+                                  style: TextStyle(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.primaryContainer,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '${_myClaims.length} total',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.primary,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'Refresh claims',
+                            onPressed: _loading ? null : _load,
+                            icon: const Icon(Icons.refresh_rounded),
+                            style: IconButton.styleFrom(
+                              fixedSize: const Size(48, 48),
+                              backgroundColor: dayungSurface(context),
+                              foregroundColor: Theme.of(
+                                context,
+                              ).colorScheme.primary,
+                              side: BorderSide(color: dayungBorder(context)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _chip(
+                            'Pending',
+                            _myPending,
+                            kWarn,
+                            Icons.schedule_rounded,
+                          ),
+                          _chip(
+                            'Approved',
+                            _myApproved,
+                            kAccent,
+                            Icons.check_circle_rounded,
+                          ),
+                          _chip(
+                            'Rejected',
+                            _myRejected,
+                            kDanger,
+                            Icons.cancel_rounded,
+                          ),
+                          _chip(
+                            'Claimed',
+                            _myClaimed,
+                            kAccent,
+                            Icons.task_alt_rounded,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 18),
+                      if (_myClaims.isEmpty) _emptyState() else _claimsTable(),
+                    ],
+                  ),
                 ),
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 180),
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'My claims',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.onSurface,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 20,
-                            fontFamily: 'Montserrat',
-                          ),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 11,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primaryContainer,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '${_myClaims.length} total',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      _chip(
-                        'Pending',
-                        _myPending,
-                        kWarn,
-                        Icons.schedule_rounded,
-                      ),
-                      _chip(
-                        'Approved',
-                        _myApproved,
-                        kAccent,
-                        Icons.check_circle_rounded,
-                      ),
-                      _chip(
-                        'Rejected',
-                        _myRejected,
-                        kDanger,
-                        Icons.cancel_rounded,
-                      ),
-                      _chip(
-                        'Claimed',
-                        _myClaimed,
-                        kAccent,
-                        Icons.task_alt_rounded,
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  if (_myClaims.isEmpty) _emptyState() else _claimsTable(),
-                ],
               ),
             ),
     );
@@ -317,6 +367,7 @@ class _TreasurerClaimsPageState extends State<TreasurerClaimsPage> {
         DataColumn(label: Text('Description')),
         DataColumn(label: Text('Submitted')),
         DataColumn(label: Text('Status')),
+        DataColumn(label: Text('Details')),
       ],
       rows: _myClaims.map((claim) {
         final status = (claim['status'] ?? '').toString();
@@ -367,6 +418,14 @@ class _TreasurerClaimsPageState extends State<TreasurerClaimsPage> {
                     ),
                   ],
                 ),
+              ),
+            ),
+            DataCell(
+              IconButton(
+                tooltip: 'View claim details and vigil pin',
+                onPressed: () => _showClaimDetails(claim),
+                icon: const Icon(Icons.location_searching_rounded),
+                color: colors.primary,
               ),
             ),
           ],

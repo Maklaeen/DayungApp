@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:capstone_app/utils/theme_surface.dart';
 import 'package:capstone_app/widgets/record_data_table.dart';
+import 'package:capstone_app/shared/claim_vigil_location_card.dart';
 
 const kBg = Color(0xFFF8FAFC);
 const kText = Color(0xFF111827);
@@ -85,7 +86,8 @@ class _PresidentClaimsPageState extends State<PresidentClaimsPage>
           .from('claims')
           .select(
             'id, user_id, title, description, status, date_submitted, '
-            'death_certificate_url, beneficiary_id, date_of_death, dayung_unit_id, claimedmoney',
+            'death_certificate_url, beneficiary_id, date_of_death, dayung_unit_id, claimedmoney, '
+            'vigil_address, vigil_barangay, vigil_latitude, vigil_longitude',
           )
           .eq('status', _filter)
           .eq('dayung_unit_id', widget.dayungUnitId)
@@ -97,7 +99,8 @@ class _PresidentClaimsPageState extends State<PresidentClaimsPage>
             .from('claims')
             .select(
               'id, user_id, title, description, status, date_submitted, '
-              'death_certificate_url, beneficiary_id, date_of_death, dayung_unit_id, claimedmoney',
+              'death_certificate_url, beneficiary_id, date_of_death, dayung_unit_id, claimedmoney, '
+              'vigil_address, vigil_barangay, vigil_latitude, vigil_longitude',
             )
             .eq('status', _filter)
             .isFilter('dayung_unit_id', null)
@@ -692,6 +695,8 @@ class _PresidentClaimsPageState extends State<PresidentClaimsPage>
                       ],
                     ),
                   ),
+                  const SizedBox(height: 16),
+                  ClaimVigilLocationCard(claim: claim),
                   if (certificatePath.isNotEmpty) ...[
                     const SizedBox(height: 16),
                     OutlinedButton.icon(
@@ -819,150 +824,155 @@ class _PresidentClaimsPageState extends State<PresidentClaimsPage>
       backgroundColor: dayungPageBackground(context),
       body: RefreshIndicator(
         onRefresh: _loadClaims,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.only(bottom: 24),
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Claims',
-                          style: TextStyle(
-                            color: colors.onSurface,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                            fontFamily: 'Montserrat',
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1280),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.only(bottom: 24),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 0),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Claims',
+                              style: TextStyle(
+                                color: colors.onSurface,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w800,
+                                fontFamily: 'Montserrat',
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Review and manage member claims',
+                              style: TextStyle(
+                                color: colors.onSurfaceVariant,
+                                fontSize: 13,
+                                fontFamily: 'OpenSans',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Refresh claims',
+                        onPressed: _loading ? null : _loadClaims,
+                        icon: const Icon(Icons.refresh_rounded),
+                        style: IconButton.styleFrom(
+                          backgroundColor: dayungSurface(context),
+                          foregroundColor: colors.primary,
+                          side: BorderSide(color: dayungBorder(context)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Review and manage member claims',
-                          style: TextStyle(
-                            color: colors.onSurfaceVariant,
-                            fontSize: 13,
-                            fontFamily: 'OpenSans',
-                          ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                  child: _searchField(),
+                ),
+                Container(
+                  margin: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: dayungBorder(context)),
+                  ),
+                  child: TabBar(
+                    controller: _tabController,
+                    isScrollable: false,
+                    tabAlignment: TabAlignment.fill,
+                    labelStyle: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                      fontFamily: 'Montserrat',
+                    ),
+                    unselectedLabelStyle: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 13,
+                      fontFamily: 'Montserrat',
+                    ),
+                    labelColor: colors.primary,
+                    unselectedLabelColor: colors.onSurfaceVariant,
+                    dividerColor: Colors.transparent,
+                    indicatorSize: TabBarIndicatorSize.tab,
+                    indicator: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(12),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colors.shadow.withValues(alpha: 0.08),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
                         ),
                       ],
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Refresh claims',
-                    onPressed: _loading ? null : _loadClaims,
-                    icon: const Icon(Icons.refresh_rounded),
-                    style: IconButton.styleFrom(
-                      backgroundColor: dayungSurface(context),
-                      foregroundColor: colors.primary,
-                      side: BorderSide(color: dayungBorder(context)),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-              child: _searchField(),
-            ),
-            Container(
-              margin: const EdgeInsets.fromLTRB(24, 16, 24, 12),
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: dayungBorder(context)),
-              ),
-              child: TabBar(
-                controller: _tabController,
-                isScrollable: false,
-                tabAlignment: TabAlignment.fill,
-                labelStyle: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 13,
-                  fontFamily: 'Montserrat',
-                ),
-                unselectedLabelStyle: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
-                  fontFamily: 'Montserrat',
-                ),
-                labelColor: colors.primary,
-                unselectedLabelColor: colors.onSurfaceVariant,
-                dividerColor: Colors.transparent,
-                indicatorSize: TabBarIndicatorSize.tab,
-                indicator: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: colors.shadow.withValues(alpha: 0.08),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                tabs: _tabs.map((tab) {
-                  final active = tab == currentStatus;
-                  return Tab(
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _statusIcon(tab),
-                          size: 16,
-                          color: active
-                              ? colors.primary
-                              : colors.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            tab,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: active
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
-                              fontFamily: 'Montserrat',
+                    tabs: _tabs.map((tab) {
+                      final active = tab == currentStatus;
+                      return Tab(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _statusIcon(tab),
+                              size: 16,
                               color: active
                                   ? colors.primary
                                   : colors.onSurfaceVariant,
                             ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                tab,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: active
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                  fontFamily: 'Montserrat',
+                                  color: active
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                  );
-                }).toList(),
-              ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                if (_loading)
+                  const DayungPageSkeleton(
+                    layout: DayungSkeletonLayout.list,
+                    padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
+                    itemCount: 3,
+                  )
+                else if (_filteredClaims.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: _emptyClaimsState(),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                    child: _claimsTable(),
+                  ),
+              ],
             ),
-            if (_loading)
-              const DayungPageSkeleton(
-                layout: DayungSkeletonLayout.list,
-                padding: EdgeInsets.fromLTRB(20, 8, 20, 20),
-                itemCount: 3,
-              )
-            else if (_filteredClaims.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: _emptyClaimsState(),
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                child: _claimsTable(),
-              ),
-          ],
+          ),
         ),
       ),
     );
