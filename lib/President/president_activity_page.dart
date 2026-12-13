@@ -18,17 +18,22 @@ class _PresidentActivityPageState extends State<PresidentActivityPage> {
   List<Map<String, dynamic>> _entries = [];
   List<Map<String, dynamic>> _announcements = [];
   List<Map<String, dynamic>> _rules = [];
+  List<Map<String, dynamic>> _smsAnnouncements = [];
   int _announcementPage = 0;
   int _rulesPage = 0;
+  int _smsAnnouncementPage = 0;
   int _selectedLogTab = 0;
   bool _announcementsHaveMore = false;
   bool _rulesHaveMore = false;
+  bool _smsAnnouncementsHaveMore = false;
   bool _loading = true;
   bool _announcementsLoading = true;
   bool _rulesLoading = true;
+  bool _smsAnnouncementsLoading = true;
   String? _error;
   String? _announcementsError;
   String? _rulesError;
+  String? _smsAnnouncementsError;
 
   @override
   void initState() {
@@ -37,7 +42,12 @@ class _PresidentActivityPageState extends State<PresidentActivityPage> {
   }
 
   Future<void> _refreshAll() async {
-    await Future.wait([_loadActivity(), _loadAnnouncements(), _loadRules()]);
+    await Future.wait([
+      _loadActivity(),
+      _loadAnnouncements(),
+      _loadRules(),
+      _loadSmsAnnouncements(),
+    ]);
   }
 
   Future<void> _loadActivity() async {
@@ -243,6 +253,112 @@ class _PresidentActivityPageState extends State<PresidentActivityPage> {
     }
   }
 
+  Future<void> _loadSmsAnnouncements({int page = 0}) async {
+    setState(() {
+      _smsAnnouncementsLoading = true;
+      _smsAnnouncementsError = null;
+    });
+
+    try {
+      final userId = _supabase.auth.currentUser?.id;
+      if (userId == null) {
+        throw Exception('Please sign in again to view SMS announcements.');
+      }
+
+      final unitResponse = await _supabase
+          .from('dayung_units')
+          .select('id')
+          .eq('president_id', userId)
+          .order('id');
+      final unitIds = List<Map<String, dynamic>>.from(
+        unitResponse,
+      ).map((unit) => int.tryParse('${unit['id']}')).whereType<int>().toList();
+      debugPrint('SMS announcement log: president=$userId unitIds=$unitIds');
+
+      if (unitIds.isEmpty) {
+        debugPrint('SMS announcement log: no dayung units found for president');
+        if (!mounted) return;
+        setState(() {
+          _smsAnnouncements = [];
+          _smsAnnouncementPage = page;
+          _smsAnnouncementsHaveMore = false;
+        });
+        return;
+      }
+
+      final start = page * _announcementPageSize;
+      final response = await _supabase
+          .from('sms_announcements')
+          .select('sender_name, recipient, message, sent_at, sent_by')
+          .inFilter('dayung_unit_id', unitIds)
+          .not('sender_name', 'is', null)
+          .neq('sender_name', '')
+          .order('sent_at', ascending: false)
+          .range(start, start + _announcementPageSize);
+      final rows = List<Map<String, dynamic>>.from(response);
+      debugPrint(
+        'SMS announcement log: page=$page start=$start rawRows=${rows.length}',
+      );
+      if (rows.isNotEmpty) {
+        debugPrint('SMS announcement log: firstRow=${rows.first}');
+      }
+      final hasMore = rows.length > _announcementPageSize;
+      final smsAnnouncements = rows.take(_announcementPageSize).toList();
+      final senderIds = smsAnnouncements
+          .map((announcement) => announcement['sent_by'])
+          .whereType<String>()
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList();
+
+      final senderNames = <String, String>{};
+      if (senderIds.isNotEmpty) {
+        final senders = await _supabase
+            .from('users')
+            .select('id, full_name')
+            .inFilter('id', senderIds);
+        for (final sender in List<Map<String, dynamic>>.from(senders)) {
+          final id = sender['id']?.toString();
+          final name = sender['full_name']?.toString().trim();
+          if (id != null && name != null && name.isNotEmpty) {
+            senderNames[id] = name;
+          }
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _smsAnnouncementPage = page;
+        _smsAnnouncementsHaveMore = hasMore;
+        _smsAnnouncements = smsAnnouncements
+            .map(
+              (announcement) => {
+                ...announcement,
+                'announced_by':
+                    senderNames[announcement['sent_by']?.toString()] ??
+                    (announcement['sent_by'] == null
+                        ? null
+                        : 'Name unavailable'),
+              },
+            )
+            .toList();
+      });
+      debugPrint(
+        'SMS announcement log: displayedRows=${_smsAnnouncements.length}',
+      );
+    } catch (error) {
+      debugPrint('SMS announcement log: failed to load: $error');
+      debugPrintStack(
+        label: 'SMS announcement log stack',
+        stackTrace: StackTrace.current,
+      );
+      if (!mounted) return;
+      setState(() => _smsAnnouncementsError = error.toString());
+    } finally {
+      if (mounted) setState(() => _smsAnnouncementsLoading = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -251,7 +367,7 @@ class _PresidentActivityPageState extends State<PresidentActivityPage> {
     return Scaffold(
       backgroundColor: dayungPageBackground(context),
       body: DefaultTabController(
-        length: 2,
+        length: 3,
         child: SafeArea(
           child: Column(
             children: [
@@ -309,7 +425,10 @@ class _PresidentActivityPageState extends State<PresidentActivityPage> {
                       IconButton(
                         tooltip: 'Refresh activity',
                         onPressed:
-                            _loading || _announcementsLoading || _rulesLoading
+                            _loading ||
+                                _announcementsLoading ||
+                                _rulesLoading ||
+                                _smsAnnouncementsLoading
                             ? null
                             : _refreshAll,
                         icon: const Icon(
@@ -324,7 +443,10 @@ class _PresidentActivityPageState extends State<PresidentActivityPage> {
                     else
                       OutlinedButton.icon(
                         onPressed:
-                            _loading || _announcementsLoading || _rulesLoading
+                            _loading ||
+                                _announcementsLoading ||
+                                _rulesLoading ||
+                                _smsAnnouncementsLoading
                             ? null
                             : _refreshAll,
                         icon: const Icon(
@@ -395,7 +517,14 @@ class _PresidentActivityPageState extends State<PresidentActivityPage> {
                                     ),
                                     tabs: const [
                                       Tab(height: 60, text: 'Announcement log'),
-                                      Tab(height: 60, text: 'User preferences log'),
+                                      Tab(
+                                        height: 60,
+                                        text: 'User preferences log',
+                                      ),
+                                      Tab(
+                                        height: 60,
+                                        text: 'SMS announcement log',
+                                      ),
                                     ],
                                   ),
                                   const SizedBox(height: 16),
@@ -426,7 +555,7 @@ class _PresidentActivityPageState extends State<PresidentActivityPage> {
                                         page: _announcementPage + 1,
                                       ),
                                     )
-                                  else
+                                  else if (_selectedLogTab == 1)
                                     _ActivityLogSection(
                                       number: '02',
                                       title: 'User preferences',
@@ -451,6 +580,41 @@ class _PresidentActivityPageState extends State<PresidentActivityPage> {
                                           _loadRules(page: _rulesPage + 1),
                                       loadingMessage: 'Loading unit rules...',
                                       errorMessage: 'Could not load unit rules',
+                                    )
+                                  else
+                                    _ActivityLogSection(
+                                      number: '03',
+                                      title: 'SMS announcements',
+                                      description:
+                                          'A record of SMS announcements sent to members.',
+                                      icon: Icons.sms_outlined,
+                                      columns: const [
+                                        'Sender Name',
+                                        'Number',
+                                        'Message',
+                                        'Date',
+                                        'Announced by',
+                                      ],
+                                      useMobileCards: false,
+                                      entries: _smsAnnouncements,
+                                      loading: _smsAnnouncementsLoading,
+                                      error: _smsAnnouncementsError,
+                                      onRetry: () => _loadSmsAnnouncements(
+                                        page: _smsAnnouncementPage,
+                                      ),
+                                      hasPreviousPage: _smsAnnouncementPage > 0,
+                                      hasNextPage: _smsAnnouncementsHaveMore,
+                                      onPreviousPage: () =>
+                                          _loadSmsAnnouncements(
+                                            page: _smsAnnouncementPage - 1,
+                                          ),
+                                      onNextPage: () => _loadSmsAnnouncements(
+                                        page: _smsAnnouncementPage + 1,
+                                      ),
+                                      loadingMessage:
+                                          'Loading SMS announcements...',
+                                      errorMessage:
+                                          'Could not load SMS announcements',
                                     ),
                                   const SizedBox(height: 28),
                                   _RecentActivitySection(
@@ -546,6 +710,7 @@ class _ActivityLogSection extends StatelessWidget {
     required this.description,
     required this.icon,
     required this.columns,
+    this.useMobileCards = true,
     this.entries = const [],
     this.loading = false,
     this.error,
@@ -563,6 +728,7 @@ class _ActivityLogSection extends StatelessWidget {
   final String description;
   final IconData icon;
   final List<String> columns;
+  final bool useMobileCards;
   final List<Map<String, dynamic>> entries;
   final bool loading;
   final String? error;
@@ -670,7 +836,7 @@ class _ActivityLogSection extends StatelessWidget {
             headingRowHeight: 68,
             dataRowMinHeight: 92,
             dataRowMaxHeight: 192,
-            useMobileCards: true,
+            useMobileCards: useMobileCards,
             showCheckboxColumn: false,
             headingRowColor: dayungSoftSurface(context),
             border: TableBorder(
@@ -685,6 +851,7 @@ class _ActivityLogSection extends StatelessWidget {
                     'Description' => const FixedColumnWidth(260),
                     'Posted by' => const FixedColumnWidth(190),
                     'Date and time' => const FixedColumnWidth(220),
+                    'Message' => const FixedColumnWidth(260),
                     _ => const FixedColumnWidth(220),
                   },
                   label: Text(
@@ -715,6 +882,12 @@ class _ActivityLogSection extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                        onTap: column == 'Message'
+                            ? () => _showSmsAnnouncement(
+                                context,
+                                entry['message']?.toString() ?? '',
+                              )
+                            : null,
                       ),
                   ],
                 ),
@@ -791,11 +964,17 @@ String _announcementCellValue(Map<String, dynamic> entry, String column) {
     'Rule updated by' => entry['updated_by_display'],
     'Rule Created' => entry['created_at'],
     'Last updated at' => entry['updated_at'],
+    'Sender Name' => entry['sender_name'],
+    'Number' => _maskedRecipientNumber(entry['recipient']?.toString() ?? ''),
+    'Message' => entry['message'],
+    'Date' => entry['sent_at'],
+    'Announced by' => entry['announced_by'],
     _ => null,
   };
   if (column == 'Date and time' ||
       column == 'Rule Created' ||
-      column == 'Last updated at') {
+      column == 'Last updated at' ||
+      column == 'Date') {
     final createdAt = DateTime.tryParse(value?.toString() ?? '');
     return createdAt == null
         ? 'Date unavailable'
@@ -803,6 +982,44 @@ String _announcementCellValue(Map<String, dynamic> entry, String column) {
   }
   final text = value?.toString().trim() ?? '';
   return text.isEmpty ? '—' : text;
+}
+
+Future<void> _showSmsAnnouncement(BuildContext context, String message) {
+  return showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('SMS announcement'),
+      content: SingleChildScrollView(
+        child: SelectableText(
+          message.trim().isEmpty ? 'No message available.' : message.trim(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+}
+
+String _maskedRecipientNumber(String recipient) {
+  var digits = recipient.replaceAll(RegExp(r'\D'), '');
+  if (digits.isEmpty) return '—';
+
+  if (digits.startsWith('09') && digits.length == 11) {
+    digits = '63${digits.substring(1)}';
+  } else if (digits.startsWith('9') && digits.length == 10) {
+    digits = '63$digits';
+  }
+
+  final lastTwoDigits = digits.length >= 2
+      ? digits.substring(digits.length - 2)
+      : digits;
+  final hiddenDigitCount = digits.length - 5;
+  final maskedDigits = '*' * (hiddenDigitCount > 0 ? hiddenDigitCount : 0);
+  return '+639$maskedDigits$lastTwoDigits';
 }
 
 class _ActivityLogStateCard extends StatelessWidget {

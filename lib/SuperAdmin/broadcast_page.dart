@@ -18,11 +18,13 @@ class _SuperAdminBroadcastPageState extends State<SuperAdminBroadcastPage> {
 
   bool _loading = true;
   bool _sending = false;
+  bool _updatingSmsPermission = false;
   bool _smsAllowed = false;
   bool _semaphoreConfigured = false;
   bool _sendSms = false;
   String _audience = 'all_active';
   int? _selectedUnitId;
+  Map<String, dynamic> _systemSettings = {};
   List<Map<String, dynamic>> _units = [];
 
   static const _audienceOptions = [
@@ -56,8 +58,12 @@ class _SuperAdminBroadcastPageState extends State<SuperAdminBroadcastPage> {
           .order('name', ascending: true);
 
       if (!mounted) return;
+      final loadedSettings = Map<String, dynamic>.from(
+        settings['settings'] ?? const {},
+      );
       setState(() {
-        _smsAllowed = settings['settings']?['allow_sms_broadcast'] == true;
+        _systemSettings = loadedSettings;
+        _smsAllowed = loadedSettings['allow_sms_broadcast'] == true;
         _semaphoreConfigured = settings['semaphore_configured'] == true;
         _units = List<Map<String, dynamic>>.from(units);
       });
@@ -69,6 +75,60 @@ class _SuperAdminBroadcastPageState extends State<SuperAdminBroadcastPage> {
     } finally {
       if (mounted) {
         setState(() => _loading = false);
+      }
+    }
+  }
+
+  Future<void> _updateSmsPermission(bool allowed) async {
+    final previousValue = _smsAllowed;
+    final settings = _systemSettings;
+    final body = {
+      'maintenance_mode': settings['maintenance_mode'] == true,
+      'maintenance_message': settings['maintenance_message']?.toString() ?? '',
+      'allow_sms_broadcast': allowed,
+      'force_password_change_on_create':
+          settings['force_password_change_on_create'] != false,
+      'force_password_change_on_reset':
+          settings['force_password_change_on_reset'] != false,
+    };
+
+    setState(() {
+      _smsAllowed = allowed;
+      _updatingSmsPermission = true;
+    });
+
+    try {
+      final result = await superAdminPostJson('/superadmin/settings', body);
+      if (!mounted) return;
+
+      final savedSettings = result['settings'];
+      setState(() {
+        _systemSettings = savedSettings is Map
+            ? Map<String, dynamic>.from(savedSettings)
+            : {..._systemSettings, ...body};
+        _smsAllowed = _systemSettings['allow_sms_broadcast'] == true;
+        if (result['semaphore_configured'] is bool) {
+          _semaphoreConfigured = result['semaphore_configured'] as bool;
+        }
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            allowed
+                ? 'SMS broadcasts enabled. Presidents can now send SMS announcements.'
+                : 'SMS broadcasts disabled.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _smsAllowed = previousValue);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.toString())));
+    } finally {
+      if (mounted) {
+        setState(() => _updatingSmsPermission = false);
       }
     }
   }
@@ -149,6 +209,44 @@ class _SuperAdminBroadcastPageState extends State<SuperAdminBroadcastPage> {
                         smsAllowed: _smsAllowed,
                         semaphoreConfigured: _semaphoreConfigured,
                       ),
+                      const SizedBox(height: 18),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: kSuperAdminCard,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(color: kSuperAdminBorder),
+                        ),
+                        child: SwitchListTile.adaptive(
+                          contentPadding: EdgeInsets.zero,
+                          value: _smsAllowed,
+                          onChanged: _updatingSmsPermission
+                              ? null
+                              : _updateSmsPermission,
+                          activeThumbColor: kSuperAdminPrimary,
+                          title: const Text(
+                            'Allow President SMS announcements',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: kSuperAdminText,
+                            ),
+                          ),
+                          subtitle: Text(
+                            _semaphoreConfigured
+                                ? 'When enabled, Presidents can send SMS announcements to their members.'
+                                : 'Semaphore is not configured on the server, so SMS delivery will remain unavailable until it is set up.',
+                            style: const TextStyle(color: kSuperAdminMuted),
+                          ),
+                        ),
+                      ),
+                      if (_updatingSmsPermission)
+                        const Padding(
+                          padding: EdgeInsets.only(top: 10),
+                          child: LinearProgressIndicator(minHeight: 2),
+                        ),
                       const SizedBox(height: 18),
                       Container(
                         padding: const EdgeInsets.all(20),

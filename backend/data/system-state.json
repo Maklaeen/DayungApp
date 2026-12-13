@@ -1,0 +1,9 @@
+{
+  "maintenance_mode": false,
+  "maintenance_message": "Dayung is temporarily unavailable for maintenance. Please try again later.",
+  "allow_sms_broadcast": true,
+  "force_password_change_on_create": true,
+  "force_password_change_on_reset": true,
+  "updated_at": null,
+  "updated_by": null
+}

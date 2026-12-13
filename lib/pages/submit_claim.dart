@@ -122,13 +122,13 @@ class _SubmitClaimFormState extends State<SubmitClaimForm> {
       ]);
       final region = _firstNonEmpty([address['state'], address['region']]);
 
-      final parts = [
+      final parts = {
         if (street != null) street,
         if (barangay != null) barangay,
         if (city != null) city,
         if (province != null) province,
         if (region != null) region,
-      ].toSet();
+      };
       final rawText = parts.join(', ').trim().isEmpty
           ? (data['display_name'] ?? '').toString().trim()
           : parts.join(', ');

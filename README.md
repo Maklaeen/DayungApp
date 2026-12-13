@@ -59,7 +59,14 @@ must stay on that server; never add them to the Flutter `.env` or app build flag
 
 1. Create a Semaphore account and get an API key. Configure and verify a sender name
    in Semaphore if you want to specify one.
-2. In `backend/`, install dependencies with `npm install` and create `.env` from
+2. Link the Supabase project and apply the SMS history table migration:
+
+   ```bash
+   supabase link
+   supabase db push
+   ```
+
+3. In `backend/`, install dependencies with `npm install` and create `.env` from
    `.env.example`. Set:
 
 - `SUPABASE_URL`
@@ -69,19 +76,23 @@ must stay on that server; never add them to the Flutter `.env` or app build flag
 - `CORS_ALLOWED_ORIGINS` (comma-separated production app origins; localhost is allowed for development)
 - `PORT`
 
-3. Start the backend with `npm start` and confirm `GET /health` returns `{ "ok": true }`.
+4. Start the backend with `npm start` and confirm `GET /health` returns `{ "ok": true }`.
    Deploy this backend to a public HTTPS host for real devices; `localhost` only works
    from the development machine itself.
-4. Run/build Flutter with the backend origin (no trailing slash):
+5. Run/build Flutter with the backend origin (no trailing slash):
 
    ```bash
    flutter run --dart-define=SUPERADMIN_BACKEND_URL=https://your-api.example.com
    ```
 
    Use the same `--dart-define` when building the release app.
-5. Sign in as a Super Admin and enable SMS broadcast in System Settings. This server-side
-   switch defaults to off and is also enforced for President announcements.
-6. Sign in as the President assigned to a unit, open **Announcement for SMS**, choose
+   When this URL is configured, both sending and save-only announcements use the backend,
+   which writes their history to the Supabase project configured on that server.
+6. Sign in as a Super Admin and enable SMS broadcast in System Settings. This server-side
+   switch defaults to off, is stored in the global Supabase `system_settings` row, and is
+   also enforced for President announcements. Apply the system settings SQL in
+   `docs/supabase-system-settings.sql` if that table is not already present.
+7. Sign in as the President assigned to a unit, open **Announcement for SMS**, choose
    the unit if prompted, and send a short test message to opted-in numbers first.
    Delivery goes to approved members and unit officers with saved mobile numbers.
 

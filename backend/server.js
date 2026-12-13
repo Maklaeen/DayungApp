@@ -1,11 +1,10 @@
 const express = require('express');
-const fs = require('fs/promises');
-const path = require('path');
 const { createClient } = require('@supabase/supabase-js');
 const rateLimit = require('express-rate-limit');
 const {
   SemaphoreApiError,
   getSemaphoreConfig,
+  normalizePhilippineMobileNumber,
   sendSemaphoreSms,
 } = require('./semaphore_sms');
 require('dotenv').config();
@@ -108,8 +107,8 @@ function validatePassword(password) {
 }
 
 const LONG_BAN_DURATION = '876000h';
-const SYSTEM_STATE_FILE = path.join(__dirname, 'data', 'system-state.json');
 const DEFAULT_SYSTEM_STATE = {
+  id: 'global',
   maintenance_mode: false,
   maintenance_message:
     'Dayung is temporarily unavailable for maintenance. Please try again later.',
@@ -250,24 +249,27 @@ function parseAuditAction(action) {
 }
 
 async function readSystemState() {
-  try {
-    const raw = await fs.readFile(SYSTEM_STATE_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    return {
-      ...DEFAULT_SYSTEM_STATE,
-      ...(parsed && typeof parsed === 'object' ? parsed : {}),
-    };
-  } catch (error) {
-    if (error && error.code !== 'ENOENT') {
-      console.error('Failed to read system state', error);
-    }
-    return { ...DEFAULT_SYSTEM_STATE };
-  }
+  const { data, error } = await supabase
+    .from('system_settings')
+    .select(
+      'id, maintenance_mode, maintenance_message, allow_sms_broadcast, ' +
+      'force_password_change_on_create, force_password_change_on_reset, ' +
+      'updated_at, updated_by'
+    )
+    .eq('id', 'global')
+    .maybeSingle();
+  if (error) throw error;
+  return {
+    ...DEFAULT_SYSTEM_STATE,
+    ...(data || {}),
+  };
 }
 
 async function writeSystemState(nextState) {
-  await fs.mkdir(path.dirname(SYSTEM_STATE_FILE), { recursive: true });
-  await fs.writeFile(SYSTEM_STATE_FILE, JSON.stringify(nextState, null, 2));
+  const { error } = await supabase
+    .from('system_settings')
+    .upsert({ ...nextState, id: 'global' });
+  if (error) throw error;
 }
 
 function getMonthKey(value) {
@@ -729,6 +731,19 @@ app.get('/system/runtime', async (_req, res) => {
   } catch (error) {
     console.error('Failed to load runtime system state', error);
     return res.status(500).json({ error: 'Failed to load system state' });
+  }
+});
+
+app.get('/system/sms-status', async (_req, res) => {
+  try {
+    const state = await readSystemState();
+    return res.json({
+      sms_allowed: state.allow_sms_broadcast === true,
+      semaphore_configured: !!getSemaphoreConfig(),
+    });
+  } catch (error) {
+    console.error('Failed to load SMS system status', error);
+    return res.status(500).json({ error: 'Internal server error' });
   }
 });
 
@@ -1477,11 +1492,12 @@ app.post(
         }
 
         const smsMessage = `[Dayung] ${title}\n${body}`;
-        smsSent = await sendSemaphoreSms({
+        const smsResult = await sendSemaphoreSms({
           config: semaphoreConfig,
           numbers: recipients.map((recipient) => recipient.mobile_number),
           message: smsMessage,
         });
+        smsSent = smsResult.acceptedCount;
       }
 
       await insertAuditLog(req.user.id, 'BROADCAST_SENT', {
@@ -1512,6 +1528,135 @@ app.post(
   requirePresidentOfUnit,
   async (req, res) => {
     try {
+      const settings = await readSystemState();
+
+      const title = sanitizeText(req.body.title, { maxLength: 120 });
+      const body = sanitizeMultilineText(req.body.body, { maxLength: 800 });
+      const rawRecipientUserIds = req.body.recipient_user_ids;
+      const recipientUserIds = Array.isArray(rawRecipientUserIds)
+        ? [...new Set(rawRecipientUserIds
+          .filter((userId) => typeof userId === 'string')
+          .map((userId) => userId.trim())
+          .filter(Boolean))]
+        : [];
+      const rawRecipientNumbers = req.body.recipient_numbers;
+      const recipientNumbers = Array.isArray(rawRecipientNumbers)
+        ? rawRecipientNumbers
+        : [];
+      const hasInvalidRecipientUserIds = rawRecipientUserIds !== undefined
+        && (!Array.isArray(rawRecipientUserIds)
+          || rawRecipientUserIds.some(
+            (userId) => typeof userId !== 'string' || !userId.trim(),
+          ));
+      const hasInvalidRecipientNumbers = rawRecipientNumbers !== undefined
+        && (!Array.isArray(rawRecipientNumbers)
+          || rawRecipientNumbers.some(
+            (number) => typeof number !== 'string' || !number.trim(),
+          ));
+      const normalizedRecipientNumbers = recipientNumbers.map(
+        normalizePhilippineMobileNumber,
+      );
+      const dayung_unit_id = req.dayungUnitId;
+
+      if (
+        title.length < 3 ||
+        body.length < 3 ||
+        hasInvalidRecipientUserIds ||
+        hasInvalidRecipientNumbers ||
+        (recipientUserIds.length === 0 && recipientNumbers.length === 0) ||
+        normalizedRecipientNumbers.some((number) => number === null)
+      ) {
+        return res.status(400).json({
+          error: 'Provide a valid title, message, and recipient numbers',
+        });
+      }
+
+      if (recipientUserIds.length > 0) {
+        const { data: approvedApplications, error: applicationsError } = await supabase
+          .from('applications')
+          .select('user_id')
+          .eq('dayung_unit_id', dayung_unit_id)
+          .eq('status', 'approved')
+          .in('user_id', recipientUserIds);
+        if (applicationsError) throw applicationsError;
+
+        const approvedUserIds = new Set(
+          (approvedApplications || []).map((application) => application.user_id),
+        );
+        if (approvedUserIds.size !== recipientUserIds.length) {
+          return res.status(400).json({
+            error: 'Recipients must be approved members of this Dayung unit',
+          });
+        }
+      }
+
+      let users = [];
+      if (recipientUserIds.length > 0) {
+        const { data, error: usersError } = await supabase
+          .from('users')
+          .select('id, mobile_number')
+          .in('id', recipientUserIds);
+        if (usersError) throw usersError;
+        users = data || [];
+      }
+
+      const mobileNumberByUserId = new Map(
+        users.map((user) => [user.id, user.mobile_number]),
+      );
+      const normalizedRecipients = recipientUserIds.map((userId) => {
+        const mobileNumber = mobileNumberByUserId.get(userId);
+        return normalizePhilippineMobileNumber(mobileNumber);
+      });
+
+      if (normalizedRecipients.some((number) => number === null)) {
+        return res.status(400).json({
+          error: 'One or more selected members do not have a valid mobile number',
+        });
+      }
+
+      const message = `[Dayung] ${title}\n${body}`;
+      const recipients = [...new Set([
+        ...normalizedRecipients,
+        ...normalizedRecipientNumbers,
+      ])];
+      const saveOnly = req.body.save_only === true
+        || settings.allow_sms_broadcast !== true;
+
+      if (saveOnly) {
+        const savedAt = new Date().toISOString();
+        const announcementRows = recipients.map((recipient) => ({
+          recipient,
+          message,
+          message_length: Array.from(message).length,
+          source: 'dayung_app',
+          type: 'announcement',
+          status: 'not_sent',
+          sent_at: savedAt,
+          dayung_unit_id,
+          sent_by: req.user.id,
+        }));
+
+        for (const chunk of chunkArray(announcementRows, 500)) {
+          const { error: insertError } = await supabase
+            .from('sms_announcements')
+            .insert(chunk);
+          if (insertError) {
+            console.error('Failed to save SMS announcement history', insertError);
+            return res.status(500).json({
+              error: 'Failed to save announcement history.',
+              details: insertError.message,
+            });
+          }
+        }
+
+        return res.json({
+          success: true,
+          sent: 0,
+          saved: announcementRows.length,
+          saved_only: true,
+        });
+      }
+
       const semaphoreConfig = getSemaphoreConfig();
       if (!semaphoreConfig) {
         return res.status(503).json({
@@ -1519,48 +1664,42 @@ app.post(
         });
       }
 
-      const title = sanitizeText(req.body.title, { maxLength: 120 });
-      const body = sanitizeMultilineText(req.body.body, { maxLength: 800 });
-      const recipientNumber = typeof req.body.recipient_number === 'string'
-        ? req.body.recipient_number.trim()
-        : '';
-      const dayung_unit_id = req.dayungUnitId;
-
-      if (
-        title.length < 3 ||
-        body.length < 3
-      ) {
-        return res.status(400).json({ error: 'Invalid title or body' });
-      }
-
-      let normalizedRecipient = recipientNumber.replace(/[\s()-]/g, '');
-      if (normalizedRecipient.startsWith('+63')) {
-        normalizedRecipient = `63${normalizedRecipient.slice(3)}`;
-      } else if (normalizedRecipient.startsWith('09')) {
-        normalizedRecipient = `63${normalizedRecipient.slice(1)}`;
-      } else if (!normalizedRecipient.startsWith('63')) {
-        normalizedRecipient = `63${normalizedRecipient}`;
-      }
-
-      if (!/^639\d{9}$/.test(normalizedRecipient)) {
-        return res.status(400).json({
-          error: 'Enter a valid Philippine mobile number in +63 format',
-        });
-      }
-
-      const settings = await readSystemState();
-      if (settings.allow_sms_broadcast !== true) {
-        return res.status(403).json({ error: 'SMS announcements are disabled in system settings' });
-      }
-
-      const message = `[Dayung] ${title}\n${body}`;
-      const sent = await sendSemaphoreSms({
+      const smsResult = await sendSemaphoreSms({
         config: semaphoreConfig,
-        numbers: [normalizedRecipient],
+        numbers: recipients,
         message,
       });
 
-      return res.json({ success: true, sent });
+      const sentAt = new Date().toISOString();
+      const announcementRows = smsResult.results.map((result) => ({
+        sender_name: result.senderName,
+        recipient: result.recipient,
+        message: result.message,
+        cost: result.cost,
+        message_length: result.messageLength,
+        sms_length: result.smsLength,
+        source: result.source,
+        type: result.type,
+        status: result.status,
+        sent_at: sentAt,
+        dayung_unit_id,
+        sent_by: req.user.id,
+      }));
+
+      for (const chunk of chunkArray(announcementRows, 500)) {
+        const { error: insertError } = await supabase
+          .from('sms_announcements')
+          .insert(chunk);
+        if (insertError) {
+          console.error('SMS sent but delivery records could not be saved', insertError);
+          return res.status(500).json({
+            error: 'SMS was sent, but delivery records could not be saved.',
+            details: insertError.message,
+          });
+        }
+      }
+
+      return res.json({ success: true, sent: smsResult.acceptedCount });
     } catch (err) {
       console.error('Unhandled error in /send-announcement-sms', err);
       if (err instanceof SemaphoreApiError) {
